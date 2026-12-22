@@ -13,6 +13,15 @@ permissions:
   - { action: subagent, resource: activity-jira, effect: allow }
   - { action: subagent, resource: activity-confluence, effect: allow }
   - { action: shell, resource: ".opencode/skills/activity-sources/scripts/oc-activity.sh ????-??-?? ????-??-??", effect: allow }
+  # ? matches any character, so refuse shell metacharacters (redirection, pipes, substitution).
+  - { action: shell, resource: "*>*", effect: deny }
+  - { action: shell, resource: "*<*", effect: deny }
+  - { action: shell, resource: "*|*", effect: deny }
+  - { action: shell, resource: "*&*", effect: deny }
+  - { action: shell, resource: "*;*", effect: deny }
+  - { action: shell, resource: "*$*", effect: deny }
+  - { action: shell, resource: "*`*", effect: deny }
+  - { action: shell, resource: "*(*", effect: deny }
   # Code Mode off: MCP tools are listed directly and only the allows below apply.
   - { action: execute, resource: "*", effect: deny }
   - { action: atlassian_jira_search, resource: "*", effect: allow }

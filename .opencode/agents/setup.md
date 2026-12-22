@@ -10,7 +10,14 @@ permissions:
   - { action: grep, resource: "*", effect: allow }
   - { action: question, resource: "*", effect: allow }
   - { action: skill, resource: "*", effect: allow }
-  - { action: shell, resource: "bin/qai *", effect: allow }
+  # Only commands that change this engineer's local mapping. add-service and scope change committed files; the engineer runs those.
+  - { action: shell, resource: "bin/qai list", effect: allow }
+  - { action: shell, resource: "bin/qai doctor", effect: allow }
+  - { action: shell, resource: "bin/qai sync", effect: allow }
+  # Registering a path widens access for other agents, so the engineer confirms each one.
+  - { action: shell, resource: "bin/qai init *", effect: ask }
+  - { action: shell, resource: "bin/qai set-path *", effect: ask }
+  - { action: shell, resource: "bin/qai remove *", effect: ask }
   - { action: shell, resource: "git config --get *", effect: allow }
   - { action: shell, resource: "git config --global --get *", effect: allow }
   - { action: shell, resource: "command -v *", effect: allow }
@@ -33,7 +40,7 @@ Run the area named in the request: `projects`, `timesheets` or `doctor`. With no
 3. Run `bin/qai init --scan <dir> [--scan <dir>] [--speckit <path>]`. It matches repositories by `git remote` against each catalog entry's `repo:`, so folder names don't matter.
 4. If it reports duplicates ("keeping X, also found Y"), ask which checkout to use and apply it with `bin/qai set-path <service>=<path>`.
 5. Ask whether the engineer works on every registered service. Unregister the ones they don't with `bin/qai remove <service>`.
-6. For a repository that is not in the catalog, explain `bin/qai add-service <name> <path> --group <group>`, and that the drafted catalog entry needs review and a commit.
+6. For a repository that is not in the catalog, explain `bin/qai add-service <name> <path> --group <group>` and ask the engineer to run it themselves: it changes committed catalog files, which need review and a commit.
 
 ## timesheets (optional, personal)
 
@@ -43,7 +50,7 @@ The timesheet agents draft hours per epic from the engineer's own git, Jira, Con
 2. Propose git author emails from `git config --global --get user.email` and `git config --get user.email`. Ask for any others they commit with.
 3. Get the Atlassian account ID with `jira_get_user_profile` (`user_identifier: "me"`). If the tool is unavailable, ask the engineer to find it in their Jira profile URL.
 4. Confirm timezone, the admin epic and daily allowance, the security epic and epics remapped to it, and the fallback epic. Offer the team defaults; record only the values they change.
-5. Write `~/.config/opencode/activity/profile.md` with sections: Identity (name, emails, account ID, site, project), Time, Sources (registered repositories come from `local/workspace.yaml`), Timesheet rules, Estimation settings, Admin allowance, Regular meetings (optional), Epic aliases (optional). If a profile exists, show what would change and ask before overwriting.
+5. Write `~/.config/opencode/activity/profile.md` by filling in `.opencode/skills/activity-sources/reference/profile-template.md` exactly: keep its `##` headings and the `Timezone:` line format, because the scripts parse them. If a profile exists, show what would change and ask before overwriting.
 6. Tell the engineer to run `chmod 600 ~/.config/opencode/activity/profile.md` (you cannot change permissions).
 
 Never write activity data, only the profile. Don't copy secrets into it.

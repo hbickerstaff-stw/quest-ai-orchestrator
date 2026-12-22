@@ -26,6 +26,6 @@ Every source returns evidence as JSON Lines: one JSON object per line, in a sing
 ## Example
 
 ```jsonl
-{"date":"2026-12-17","time":"10:42","source":"git","kind":"commit","ticket":"DIY-10829","epic":null,"where":"eib/managed-overrides/fieldrep-glue","summary":"Upgrade symfony/psr-http-message-bridge","ref":"a1b2c3d","confidence":"high"}
+{"date":"2026-12-17","time":"10:42","source":"git","kind":"commit","ticket":"DIY-10829","epic":null,"where":"fieldrep-glue","summary":"Upgrade symfony/psr-http-message-bridge","ref":"a1b2c3d","confidence":"high"}
 {"date":"2026-12-17","time":"16:45","source":"jira","kind":"transition","ticket":"DIY-10859","epic":null,"where":"DIY-10859","summary":"Moved to Released","ref":"https://stagwellmc.atlassian.net/browse/DIY-10859","confidence":"high"}
 ```

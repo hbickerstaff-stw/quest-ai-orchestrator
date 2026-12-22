@@ -36,7 +36,7 @@ Engineers have different folder layouts and only some services checked out. Neve
 
 ## Integrity gate
 
-Run `python .agentic/bin/verify-definitions.py`, as `AGENTS.md` requires. If `python` is not available (exit code 127), run `python3 .agentic/bin/verify-definitions.py` instead and tell the user that `python` is missing. Only a non-zero exit from the script itself means stop.
+Run `python <this repository's absolute path>/.agentic/bin/verify-definitions.py`, as `AGENTS.md` requires. Use absolute paths for it and for `bin/qai list`, `bin/qai doctor` and `bin/qai scope show`: only those absolute forms run without a prompt, so a same-named script inside a service repository never runs unasked. If `python` is not available (exit code 127), run `python3 .agentic/bin/verify-definitions.py` instead and tell the user that `python` is missing. Only a non-zero exit from the script itself means stop.
 
 ## Tools and commands
 

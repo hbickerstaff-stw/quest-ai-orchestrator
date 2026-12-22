@@ -32,16 +32,15 @@
     { "action": "shell", "resource": "git diff *--output*", "effect": "deny" },
     { "action": "shell", "resource": "git log *", "effect": "allow" },
     { "action": "shell", "resource": "git show *", "effect": "allow" },
+        { "action": "shell", "resource": "git log *--output*", "effect": "deny" },
+        { "action": "shell", "resource": "git show *--output*", "effect": "deny" },
+        { "action": "shell", "resource": "git diff *--no-index*", "effect": "deny" },
     { "action": "shell", "resource": "git rev-parse *", "effect": "allow" },
     { "action": "shell", "resource": "git merge-base *", "effect": "allow" },
     { "action": "shell", "resource": "git branch --show-current", "effect": "allow" },
     { "action": "shell", "resource": "ls *", "effect": "allow" },
     { "action": "shell", "resource": "pwd", "effect": "allow" },
-    { "action": "shell", "resource": "python .agentic/bin/verify-definitions.py *", "effect": "allow" },
-    { "action": "shell", "resource": "python3 .agentic/bin/verify-definitions.py *", "effect": "allow" },
-    { "action": "shell", "resource": "bin/qai list", "effect": "allow" },
-    { "action": "shell", "resource": "bin/qai doctor", "effect": "allow" },
-    { "action": "shell", "resource": "bin/qai scope show *", "effect": "allow" },
+    // bin/qai sync adds absolute-path allows for bin/qai list|doctor|scope show and the integrity gate.
 
     // Publishing: never from an agent. Deny rules cannot be overridden by saved approvals.
     { "action": "shell", "resource": "git push *", "effect": "deny" },
@@ -91,6 +90,9 @@
         { "action": "shell", "resource": "git diff *--output*", "effect": "deny" },
         { "action": "shell", "resource": "git log *", "effect": "allow" },
         { "action": "shell", "resource": "git show *", "effect": "allow" },
+        { "action": "shell", "resource": "git log *--output*", "effect": "deny" },
+        { "action": "shell", "resource": "git show *--output*", "effect": "deny" },
+        { "action": "shell", "resource": "git diff *--no-index*", "effect": "deny" },
         { "action": "shell", "resource": "git rev-parse *", "effect": "allow" },
         { "action": "shell", "resource": "git merge-base *", "effect": "allow" }
       ]
@@ -120,6 +122,9 @@
         { "action": "shell", "resource": "git diff *--output*", "effect": "deny" },
         { "action": "shell", "resource": "git log *", "effect": "allow" },
         { "action": "shell", "resource": "git show *", "effect": "allow" },
+        { "action": "shell", "resource": "git log *--output*", "effect": "deny" },
+        { "action": "shell", "resource": "git show *--output*", "effect": "deny" },
+        { "action": "shell", "resource": "git diff *--no-index*", "effect": "deny" },
         { "action": "shell", "resource": "git rev-parse *", "effect": "allow" },
         { "action": "shell", "resource": "git merge-base *", "effect": "allow" },
         // Scanners. PATH-resolved scanners ask first.
@@ -156,6 +161,9 @@
         { "action": "shell", "resource": "git diff *--output*", "effect": "deny" },
         { "action": "shell", "resource": "git log *", "effect": "allow" },
         { "action": "shell", "resource": "git show *", "effect": "allow" },
+        { "action": "shell", "resource": "git log *--output*", "effect": "deny" },
+        { "action": "shell", "resource": "git show *--output*", "effect": "deny" },
+        { "action": "shell", "resource": "git diff *--no-index*", "effect": "deny" },
         { "action": "shell", "resource": "semgrep *", "effect": "ask" }
       ]
     },

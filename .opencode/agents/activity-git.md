@@ -7,6 +7,15 @@ permissions:
   - { action: read, resource: ".opencode/skills/activity-sources/*", effect: allow }
   - { action: skill, resource: activity-sources, effect: allow }
   - { action: shell, resource: ".opencode/skills/activity-sources/scripts/git-activity.sh ????-??-?? ????-??-??", effect: allow }
+  # ? matches any character, so refuse shell metacharacters (redirection, pipes, substitution).
+  - { action: shell, resource: "*>*", effect: deny }
+  - { action: shell, resource: "*<*", effect: deny }
+  - { action: shell, resource: "*|*", effect: deny }
+  - { action: shell, resource: "*&*", effect: deny }
+  - { action: shell, resource: "*;*", effect: deny }
+  - { action: shell, resource: "*$*", effect: deny }
+  - { action: shell, resource: "*`*", effect: deny }
+  - { action: shell, resource: "*(*", effect: deny }
 ---
 
 # Git activity collector

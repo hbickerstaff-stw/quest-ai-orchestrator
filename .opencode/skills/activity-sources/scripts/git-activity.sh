@@ -34,35 +34,51 @@ if not profile.exists():
 text = profile.read_text(encoding="utf-8")
 
 def section(name):
-    match = re.search(rf"^## {name}\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    # Any heading level, optional numbering or bold, case-insensitive: "## Identity", "# 1. Identity", "## **Time**".
+    match = re.search(rf"^#+\s*(?:\d+\.\s*)?\**{name}\**\s*$(.*?)(?=^#+\s|\Z)", text, re.M | re.S | re.I)
     return match.group(1) if match else ""
 
 emails = sorted(set(re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", section("Identity"))))
 if not emails:
     sys.exit(f"no git author emails in the Identity section of {profile}")
-tz = re.search(r"Timezone:\s*([A-Za-z_]+/[A-Za-z_]+)", section("Time"))
+tz = re.search(r"Timezone\W*?([A-Za-z][A-Za-z0-9_+\-]*(?:/[A-Za-z0-9_+\-]+)*)", section("Time"), re.I)
 if not tz:
     defaults = hub / "config" / "timesheet-defaults.yaml"
     tz = re.search(r"^timezone:\s*(\S+)", defaults.read_text(encoding="utf-8"), re.M) if defaults.exists() else None
-print(f"TZ={tz.group(1) if tz else 'Europe/London'}")
+zone = tz.group(1) if tz else "Europe/London"
+try:
+    from zoneinfo import ZoneInfo
+    ZoneInfo(zone)
+except Exception:
+    sys.exit(f"invalid timezone '{zone}' in {profile}")
+print(f"TZ={zone}")
 for email in emails:
     print(f"EMAIL={email}")
 
 workspace = hub / "local" / "workspace.yaml"
 if not workspace.exists():
     sys.exit("local/workspace.yaml not found; run bin/qai init (or /setup projects)")
+def unquote(value):
+    value = value.strip()
+    if value.startswith('"'):
+        import json
+        return json.loads(value)
+    if value.startswith("'") and value.endswith("'"):
+        return value[1:-1].replace("''", "'")
+    return value
+
 in_paths = False
 for line in workspace.read_text(encoding="utf-8").splitlines():
     if not line.strip() or line.lstrip().startswith("#"):
         continue
     if line.startswith("speckit:"):
-        print(f"REPO=quest-ai-speckit\t{line.split(':', 1)[1].strip()}")
+        print(f"REPO=quest-ai-speckit\t{unquote(line.split(':', 1)[1])}")
         in_paths = False
     elif line.startswith("paths:"):
         in_paths = True
     elif in_paths and line.startswith("  ") and ":" in line:
         name, path = line.strip().split(":", 1)
-        print(f"REPO={name.strip()}\t{path.strip()}")
+        print(f"REPO={name.strip()}\t{unquote(path)}")
     else:
         in_paths = False
 PY
@@ -77,15 +93,17 @@ done < <(printf '%s\n' "$config" | sed -n 's/^EMAIL=//p')
 printf 'source\tdatetime\trepo\tref\tid\ttickets\tsummary\n'
 
 printf '%s\n' "$config" | sed -n 's/^REPO=//p' | while IFS=$'\t' read -r rel repo; do
-  if [[ ! -d "$repo/.git" ]]; then
+  if [[ ! -e "$repo/.git" ]]; then
     echo "skipped (not a git repository): $rel $repo" >&2
     continue
   fi
   name="${rel//%/%%}"
 
-  git -C "$repo" log --exclude=refs/stash --all --source --regexp-ignore-case "${author_args[@]}" \
-    --since="$since 00:00:00" --until="$until 23:59:59" \
-    --date=iso-strict-local --format="commit%x09%ad%x09${name}%x09%S%x09%h%x09%s" 2>/dev/null || true
+  # --since/--until filter on committer date; post-filter on the author date that is printed.
+  { git -C "$repo" log --exclude=refs/stash --all --source --regexp-ignore-case "${author_args[@]}" \
+      --since="$since 00:00:00" --until="$until 23:59:59" \
+      --date=iso-strict-local --format="commit%x09%ad%x09${name}%x09%S%x09%h%x09%s" 2>/dev/null || true; } \
+    | awk -F'\t' -v s="$since" -v u="$until" 'substr($2, 1, 10) >= s && substr($2, 1, 10) <= u'
 
   { git -C "$repo" reflog show --date=iso-strict-local \
       --format="reflog%x09%gd%x09${name}%x09HEAD%x09%h%x09%gs" 2>/dev/null || true; } \

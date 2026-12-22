@@ -38,7 +38,7 @@ Standard-library Python, no install needed.
 | `bin/qai add-service NAME PATH [--group G] [--description TEXT]` | Draft a catalog entry for a new service, register it and sync |
 | `bin/qai scope init/show/generate --feature F` | Feature scoping; see [the scoping guide](how-to-scope-a-feature.md) |
 
-When `init` finds more than one checkout of the same service, it keeps the one already registered and tells you about the other. Use `--force` or `set-path` to switch.
+When `init` finds more than one checkout of the same service (or of `quest-ai-speckit`), it keeps the one already registered, unless that path no longer exists, and tells you about the other. Use `set-path` to choose. Remotes are matched on the trailing `owner/repo`, so SSH host aliases such as `git@github-work:Org/repo.git` work.
 
 ## Commands
 

@@ -96,6 +96,8 @@ def _scalar(token: str):
             raise YamlError(f"Invalid quoted string: {token}") from exc
     if token.startswith("'") and token.endswith("'") and len(token) >= 2:
         return token[1:-1].replace("''", "'")
+    if token == "{}":
+        return {}
     if token.startswith("[") and token.endswith("]"):
         return [_scalar(part) for part in _split_inline(token[1:-1])]
     lowered = token.lower()
@@ -289,7 +291,9 @@ def expand(path: str) -> Path:
 
 def repo_slug(url: str) -> str | None:
     """Normalise a git remote URL to 'owner/repo' (lower case)."""
-    match = re.search(r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", url.strip())
+    # Take the trailing owner/repo on any host, so SSH host aliases (git@github-work:o/r) and
+    # ssh://git@ssh.github.com:443/o/r also work. Callers only accept slugs known to the catalog.
+    match = re.search(r"[:/]([^/:\s]+)/([^/\s]+?)(?:\.git)?/?$", url.strip())
     return f"{match.group(1)}/{match.group(2)}".lower() if match else None
 
 
@@ -337,8 +341,19 @@ def render_opencode_config(catalog: dict, workspace: dict) -> dict:
         references[name] = {"path": path, "description": f"{description}. Catalog: catalog/services/{name}.yaml"}
         allows.append(path)
     rules = [{"action": "external_directory", "resource": f"{path}/*", "effect": "allow"} for path in allows]
-    agents = {name: {"permissions": rules} for name in as_list(hub_config().get("read_only_agents"))}
-    config = {"$schema": "https://opencode.ai/config.json", "references": references, "permissions": rules, "agents": agents}
+    committed = (HUB / "opencode.jsonc").read_text(encoding="utf-8") if (HUB / "opencode.jsonc").exists() else ""
+    agents = {
+        name: {"permissions": rules}
+        for name in as_list(hub_config().get("read_only_agents"))
+        # Only extend agents that are defined; an unknown name would create a new allow-all agent.
+        if re.search(rf'"{re.escape(str(name))}"\s*:\s*\{{', committed) or (HUB / ".opencode" / "agents" / f"{name}.md").exists()
+    }
+    # Absolute paths, so a same-named script inside a service repository never runs without a prompt.
+    shell = [{"action": "shell", "resource": res, "effect": "allow"} for res in (
+        f"{HUB}/bin/qai list", f"{HUB}/bin/qai doctor", f"{HUB}/bin/qai scope show *",
+        f"python {HUB}/.agentic/bin/verify-definitions.py *", f"python3 {HUB}/.agentic/bin/verify-definitions.py *",
+    )]
+    config = {"$schema": "https://opencode.ai/config.json", "references": references, "permissions": rules + shell, "agents": agents}
     if speckit and (Path(speckit) / ".github" / "skills").is_dir():
         # Spec Kit skills live in quest-ai-speckit; register them by absolute path for this engineer.
         config["skills"] = [str(Path(speckit) / ".github" / "skills")]
@@ -379,11 +394,37 @@ def run_sync(_args=None) -> int:
 # init, set-path, remove, list, doctor
 # --------------------------------------------------------------------------
 
+def check_target(raw: str) -> Path:
+    """A registered path becomes an external_directory allow for every agent, so only accept real repositories."""
+    if any(char in raw for char in "*?[]"):
+        raise SystemExit(f"path must not contain wildcard characters: {raw}")
+    target = expand(raw)
+    if not target.is_dir():
+        raise SystemExit(f"not a directory: {target}")
+    if not (target / ".git").exists():
+        raise SystemExit(f"not a git repository (no .git): {target}")
+    home = Path.home().resolve()
+    if target == Path(target.anchor) or target == home or target in home.parents or target == HUB or target in HUB.parents:
+        raise SystemExit(f"refusing to register {target}: too broad")
+    return target
+
+
+def check_speckit(target: Path, force: bool = False) -> None:
+    expected = {str(s).lower() for s in as_list((hub_config().get("speckit") or {}).get("repos"))}
+    actual = origin_slug(target)
+    if expected and actual not in expected and not force:
+        raise SystemExit(f"{target} has origin {actual or '(none)'}, expected one of {', '.join(sorted(expected))} (config/hub.yaml); pass --force if intended")
+
+
 def run_init(args) -> int:
     catalog = load_entries("services")
     by_slug = {str(s.get("repo", "")).lower(): n for n, s in catalog.items() if s.get("repo")}
     speckit_slugs = {str(s).lower() for s in as_list((hub_config().get("speckit") or {}).get("repos"))}
     only = {s.strip() for s in (args.only or "").split(",") if s.strip()}
+    unknown_only = sorted(only - set(catalog))
+    if unknown_only:
+        raise SystemExit("--only names services that are not in the catalog: " + ", ".join(unknown_only))
+    claimed: dict[str, str] = {}
     workspace = load_workspace()
     scan = args.scan or as_list(hub_config().get("scan_defaults")) or ["~/code"]
     for root in scan:
@@ -395,19 +436,36 @@ def run_init(args) -> int:
             slug = origin_slug(repo)
             if not slug:
                 continue
-            if slug in speckit_slugs and (args.force or not workspace.get("speckit")):
-                workspace["speckit"] = str(repo)
-                print(f"quest-ai-speckit: {repo}")
+            if slug in speckit_slugs:
+                current = workspace.get("speckit")
+                if "__speckit__" in claimed:
+                    if claimed["__speckit__"] != str(repo):
+                        print(f"quest-ai-speckit: keeping {claimed['__speckit__']} (also found {repo}; use set-path to switch)")
+                elif args.force or not current or not Path(current).is_dir():
+                    workspace["speckit"] = claimed["__speckit__"] = str(repo)
+                    print(f"quest-ai-speckit: {repo}")
+                else:
+                    claimed["__speckit__"] = current
+                    if current != str(repo):
+                        print(f"quest-ai-speckit: keeping {current} (also found {repo}; use set-path to switch)")
             name = by_slug.get(slug)
             if not name or (only and name not in only):
                 continue
-            if name in workspace["paths"] and not args.force and workspace["paths"][name] != str(repo):
-                print(f"{name}: keeping {workspace['paths'][name]} (also found {repo}; use --force to replace)")
+            current = workspace["paths"].get(name)
+            if name in claimed:
+                if claimed[name] != str(repo):
+                    print(f"{name}: keeping {claimed[name]} (also found {repo}; use set-path to switch)")
                 continue
-            workspace["paths"][name] = str(repo)
+            if current and current != str(repo) and Path(current).is_dir() and not args.force:
+                print(f"{name}: keeping {current} (also found {repo}; use set-path to switch)")
+                claimed[name] = current
+                continue
+            workspace["paths"][name] = claimed[name] = str(repo)
             print(f"{name}: {repo}")
     if args.speckit:
-        workspace["speckit"] = str(expand(args.speckit))
+        target = check_target(args.speckit)
+        check_speckit(target, args.force)
+        workspace["speckit"] = str(target)
     not_found = sorted(set(catalog) - set(workspace["paths"]) - (set() if not only else set(catalog) - only))
     if not_found:
         print("not checked out on this machine (fine if you don't work on them): " + ", ".join(not_found))
@@ -423,17 +481,17 @@ def run_set_path(args) -> int:
         name, sep, raw = pair.partition("=")
         if not sep:
             raise SystemExit(f"expected NAME=PATH, got: {pair}")
-        target = expand(raw)
-        if not target.is_dir():
-            raise SystemExit(f"not a directory: {target}")
+        check_name(name, "name")
+        target = check_target(raw)
         if name == speckit_alias():
+            check_speckit(target, args.force)
             workspace["speckit"] = str(target)
         elif name not in catalog:
             raise SystemExit(f"'{name}' is not in the catalog; use `bin/qai add-service {name} {raw}`")
         else:
             expected, actual = str(catalog[name].get("repo", "")).lower(), origin_slug(target)
-            if expected and actual and expected != actual:
-                print(f"warning: {target} has origin {actual}, catalog expects {expected}")
+            if expected and actual != expected and not args.force:
+                raise SystemExit(f"{target} has origin {actual or '(none)'}, catalog expects {expected}; pass --force if this is intended")
             workspace["paths"][name] = str(target)
         print(f"{name}: {target}")
     save_workspace(workspace)
@@ -482,11 +540,18 @@ def run_doctor(_args) -> int:
                 problems.append(f"{name}: origin {actual} does not match catalog {expected}")
     if not GENERATED_CONFIG.exists():
         problems.append(".opencode/opencode.jsonc not generated; run `bin/qai sync`")
-    elif WORKSPACE.exists() and GENERATED_CONFIG.stat().st_mtime < WORKSPACE.stat().st_mtime:
-        problems.append(".opencode/opencode.jsonc is older than local/workspace.yaml; run `bin/qai sync`")
+    elif GENERATED_CONFIG.read_text(encoding="utf-8").split("\n", 1)[-1] != json.dumps(render_opencode_config(catalog, workspace), indent=2) + "\n":
+        problems.append(".opencode/opencode.jsonc is out of date with local/workspace.yaml, catalog/ or config/hub.yaml; run `bin/qai sync`")
+    if speckit and Path(speckit).is_dir():
+        if not (Path(speckit) / ".github" / "skills").is_dir():
+            problems.append(f"no .github/skills in {speckit}; Spec Kit skills will not load")
+        expected = {str(s).lower() for s in as_list((hub_config().get("speckit") or {}).get("repos"))}
+        actual = origin_slug(Path(speckit))
+        if expected and actual and actual not in expected:
+            problems.append(f"quest-ai-speckit origin {actual} is not one of {', '.join(sorted(expected))} in config/hub.yaml")
     from shutil import which
     if not which("python"):
-        problems.append("`python` command not found (only matters for tools that call it; see docs)")
+        print("warning: `python` command not found; tools that call it need python3 or python-is-python3 (see docs)")
     profile = Path.home() / ".config" / "opencode" / "activity" / "profile.md"
     print(f"timesheet profile: {'present' if profile.exists() else 'not set up (optional; run /setup timesheets)'}")
     for line in problems or ["no problems found"]:
@@ -558,10 +623,20 @@ def find_candidate_dependencies(target: Path, own: str, known: list[str]) -> lis
     return list(found.values())
 
 
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def check_name(value: str, label: str) -> str:
+    if not NAME_RE.fullmatch(value or ""):
+        raise SystemExit(f"invalid {label} '{value}': use letters, digits, '.', '_' and '-' only")
+    return value
+
+
 def run_add_service(args) -> int:
-    target = expand(args.path)
-    if not target.is_dir():
-        raise SystemExit(f"not a directory: {target}")
+    check_name(args.name, "service name")
+    if args.group:
+        check_name(args.group, "group")
+    target = check_target(args.path)
     catalog = load_entries("services")
     destination = CATALOG / "services" / f"{args.name}.yaml"
     if destination.exists() and not args.force:
@@ -582,20 +657,37 @@ def run_add_service(args) -> int:
         group_path = CATALOG / "groups" / f"{args.group}.yaml"
         if not group_path.exists():
             raise SystemExit(f"unknown group: {args.group}")
-        text = group_path.read_text(encoding="utf-8")
         group = read_yaml(group_path)
-        if args.name not in as_list(group.get("services")):
-            # Append to the services list in place, keeping comments and notes untouched.
-            lines, out, inserted, in_services = text.splitlines(), [], False, False
-            for line in lines:
-                if in_services and not inserted and not line.startswith("  - "):
-                    out.append(f"  - {args.name}")
-                    inserted = True
-                in_services = in_services or line.startswith("services:")
-                out.append(line)
-            if not inserted:
-                out.append(f"  - {args.name}")
-            group_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+        members = as_list(group.get("services"))
+        if args.name not in members:
+            # Edit the services list in place so comments and notes stay untouched, then verify by re-parsing.
+            lines = group_path.read_text(encoding="utf-8").splitlines()
+            start = next((i for i, line in enumerate(lines) if re.match(r"^services:", line)), None)
+            if start is None:
+                lines += ["services:", f"  - {args.name}"]
+            elif lines[start][len("services:"):].strip():
+                # Inline flow list, e.g. services: [] or services: [a, b]
+                lines[start] = "services: [" + ", ".join(_dump_scalar(m) for m in members + [args.name]) + "]"
+            else:
+                end, indent = start + 1, "  "
+                while end < len(lines):
+                    stripped = lines[end].strip()
+                    if stripped == "-" or stripped.startswith("- "):
+                        indent = lines[end][: len(lines[end]) - len(lines[end].lstrip())]
+                        end += 1
+                    elif not stripped or stripped.startswith("#"):
+                        end += 1
+                    else:
+                        break
+                lines.insert(end, f"{indent}- {args.name}")
+            new_text = "\n".join(lines) + "\n"
+            try:
+                updated = as_list(parse_yaml(new_text).get("services"))
+            except YamlError as exc:
+                raise SystemExit(f"could not add {args.name} to {group_path}: {exc}. Edit the group file by hand.")
+            if updated != members + [args.name]:
+                raise SystemExit(f"could not add {args.name} to {group_path} safely. Edit the group file by hand.")
+            group_path.write_text(new_text, encoding="utf-8")
             print(f"{args.name}: added to group {args.group}")
     workspace = load_workspace()
     workspace["paths"][args.name] = str(target)
@@ -617,12 +709,14 @@ def specs_dir() -> Path:
 
 
 def load_scope(feature: str) -> dict:
-    path = specs_dir() / feature / SCOPE_FILE
+    path = specs_dir() / check_name(feature, "feature") / SCOPE_FILE
     if not path.exists():
         raise SystemExit(f"no scope for '{feature}': {path} not found; create it with `bin/qai scope init`")
     data = read_yaml(path)
     services = []
     for item in as_list(data.get("services")):
+        if item is None:
+            continue
         entry = {"name": item} if isinstance(item, str) else dict(item)
         if "name" not in entry:
             raise SystemExit(f"{path}: every service needs a name")
@@ -657,7 +751,13 @@ def resolve(scope: dict) -> dict:
     for name, service in catalog.items():
         for dep in as_list(service.get("depends_on")):
             target = dep.get("service") if isinstance(dep, dict) else dep
+            if not target:
+                continue
             via = dep.get("via", "unknown") if isinstance(dep, dict) else "unknown"
+            external = isinstance(dep, dict) and bool(dep.get("external"))
+            if name in in_scope and external:
+                impacted.setdefault(f"{target} (external)", []).append(f"provider of {name} ({via}); outside this workspace")
+                continue
             if name in in_scope and target in in_scope:
                 internal.append({"from": name, "to": target, "via": via, "contract": dep.get("contract") if isinstance(dep, dict) else None,
                                  "verified": bool(dep.get("verified")) if isinstance(dep, dict) else False})
@@ -709,7 +809,7 @@ def run_scope_init(args) -> int:
     for pair in args.role or []:
         name, _, role = pair.partition("=")
         roles[name] = role
-    path = specs_dir() / args.feature / SCOPE_FILE
+    path = specs_dir() / check_name(args.feature, "feature") / SCOPE_FILE
     if path.exists() and not args.force:
         raise SystemExit(f"{path} exists; edit it directly or pass --force")
     data = {"feature": args.feature}
@@ -773,6 +873,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("set-path", help="Record where a catalog service (or quest-ai-speckit) lives on this machine.")
     p.add_argument("path", nargs="+", metavar="NAME=PATH")
+    p.add_argument("--force", action="store_true", help="Accept a checkout whose git origin does not match the catalog.")
     p.set_defaults(func=run_set_path)
 
     p = sub.add_parser("remove", help="Unregister services from local/workspace.yaml (catalog unchanged).")
