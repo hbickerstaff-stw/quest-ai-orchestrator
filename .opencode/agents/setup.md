@@ -44,7 +44,12 @@ Run the area named in the request: `projects`, `timesheets` or `doctor`. With no
 
 ## timesheets (optional, personal)
 
-The timesheet agents draft hours per epic from the engineer's own git, Jira, Confluence and OpenCode activity. They never log time. Explain this, and that the profile stays on this machine, then ask whether to continue.
+The timesheet agents draft hours per epic from the engineer's own git, Jira, Confluence and OpenCode activity. They never log time. Before asking whether to continue, explain:
+
+- Only repositories registered with `bin/qai`, and OpenCode sessions in those repositories or this one, are read. Other projects on the machine are excluded.
+- Timestamps, repository aliases, ticket keys and sanitised session titles are sent to the team's model provider and kept in the session transcript until the engineer deletes it. Titles can be turned off with `OpenCode titles: off` in the profile.
+- The profile stays on this machine.
+- The output is for the engineer's own use. Using it to assess anyone else would be employee monitoring and needs the manager or privacy owner to agree first.
 
 1. Read `config/timesheet-defaults.yaml` for team defaults.
 2. Propose git author emails from `git config --global --get user.email` and `git config --get user.email`. Ask for any others they commit with.

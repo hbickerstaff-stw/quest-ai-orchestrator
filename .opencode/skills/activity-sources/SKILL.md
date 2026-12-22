@@ -28,7 +28,7 @@ Dates are inclusive and in the effective `timezone`. If no period is given, use 
    - `activity-jira` subagent: transitions, comments, field changes and created issues, with each ticket's epic.
    - `activity-confluence` subagent: page edits and created pages.
    - OpenCode: run `scripts/oc-activity.sh` yourself and convert it using `reference/opencode.md`.
-3. Merge and de-duplicate. A commit can appear as both `commit` and `reflog`; keep one per hash. Drop OpenCode rows from sessions whose agent is `activity`, since those are timesheet runs.
+3. Merge and de-duplicate. A commit can appear as both `commit` and `reflog`; keep one per hash. (The OpenCode script already drops timesheet runs and sessions outside registered repositories.)
 4. Resolve every event to an epic:
    1. Use the ticket key on the event, mapped to its epic through Jira (walk `parent` until the issue type is `Epic`).
    2. Otherwise, use a ticket key from the same repo or directory within 60 minutes either side, such as the branch in a reflog checkout.
@@ -64,14 +64,14 @@ The result is an estimate from activity timestamps, not tracked time. Thinking, 
 4. **Daily detail:** for each day (headed like `Fri 4 Dec`), each epic with its full key and summary (for example `DIY-8960 Displayr small changes and improvements 2026`, never a shortened number) with hours, raw minutes, evidence count and the 3 most informative evidence lines (time, source, summary, ref).
 5. **Unmapped activity:** each item with time, source, summary and a suggested epic if one is likely. The user decides.
 6. **Assumptions and gaps.**
-7. A closing reminder: review the daily detail and unmapped sections before sharing them anywhere, and delete the timesheet sessions once the hours are copied (see Data handling).
+7. A closing reminder: review the daily detail and unmapped sections before sharing them anywhere. Once the hours are copied, delete this session and its three collector child sessions (`activity-git`, `activity-jira`, `activity-confluence`) from `/sessions`.
 
 ## Data handling
 
-- **Collected:** the user's own commits and local reflog, their own Jira actions, their own Confluence page versions, and OpenCode session metadata (titles, directories, timestamps; no message content).
-- **Where it goes:** evidence and output are sent to the configured model provider and stored in the local OpenCode transcripts of the timesheet session and its three collector child sessions. Nothing is written to files.
+- **Collected:** the user's own commits and local reflog in registered repositories, their own Jira actions, their own Confluence page versions, and OpenCode session metadata for sessions in quest-ai-orchestrator or registered repositories only (timestamps, repository alias, ticket keys, and sanitised titles unless titles are off; no paths, no message content).
+- **Where it goes:** evidence and output are sent to the configured model provider, under the team's provider agreement, and stored on local disk in the OpenCode transcripts of the timesheet session and its three collector child sessions. Large tool outputs may also be saved by OpenCode in its managed storage. No report files are written.
 - **Other people's data:** filter to the user's own activity as early as possible. Discard other people's comments, page versions, worklogs and names; never quote, summarise or name colleagues. Don't include file contents, diffs, secrets or customer data.
-- **Retention:** once the hours are copied, the user can delete the timesheet session and its child sessions from the session list. Never share these sessions.
+- **Retention:** once the hours are copied, delete the timesheet session and its child sessions from `/sessions`; check the child sessions are gone too. Each run re-sends the period's metadata, so don't keep old timesheet sessions. Never share these sessions.
 
 ## Rules
 

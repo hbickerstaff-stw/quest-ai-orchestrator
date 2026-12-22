@@ -21,7 +21,8 @@ Values not set here come from `config/timesheet-defaults.yaml` in quest-ai-orche
 ## Sources
 
 - Git: the repositories registered with `bin/qai` (`local/workspace.yaml`)
-- OpenCode: root sessions from the local OpenCode service
+- OpenCode: sessions in quest-ai-orchestrator and registered repositories only
+- OpenCode titles: sanitised   (or: off, to send ticket keys only)
 - Jira: the project above
 - Confluence: all spaces
 

@@ -63,7 +63,7 @@ When `init` finds more than one checkout of the same service (or of `quest-ai-sp
 
 Optional and personal. Run `/setup timesheets` once. It writes `~/.config/opencode/activity/profile.md` (your git emails, Atlassian account ID, timezone and any overrides of `config/timesheet-defaults.yaml`), then run `chmod 600` on it.
 
-The scripts read your emails from that profile and your repositories from `local/workspace.yaml`; nothing personal is committed. Output stays in your session: copy the hours, then delete the session. Hours are estimates from activity timestamps, not tracked time.
+The scripts read your emails from that profile and your repositories from `local/workspace.yaml`; nothing personal is committed. Both git and OpenCode evidence are limited to registered repositories (and this one): OpenCode sessions in other projects are excluded inside the script, directories are sent as aliases, and session titles are sanitised, or omitted if your profile says `OpenCode titles: off`. Output stays in your session: copy the hours, then delete the session. Hours are estimates from activity timestamps, not tracked time.
 
 If you share this tool more widely, note that using its output to assess other people would be employee monitoring; check with your manager or privacy owner first.
 
