@@ -14,4 +14,4 @@ Report:
 4. Recommended SME agents and skills.
 5. Open questions.
 
-Then propose `specs/<feature>/scope.yaml`, matching the format of existing scope files under `specs/`. Ask before writing it.
+Then propose `specs/<feature>/scope.yaml` in the `quest-ai-speckit` reference, matching the format of existing scope files there. Ask before writing it. Prefer `bin/qai scope init --feature <feature> --group <group> --services a,b` to write it, then `bin/qai scope show --feature <feature> --strict` to check it.

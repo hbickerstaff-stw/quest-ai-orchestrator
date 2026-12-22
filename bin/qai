@@ -1,0 +1,817 @@
+#!/usr/bin/env python3
+"""qai: workspace tool for quest-ai-orchestrator.
+
+Standard library only. Committed, shared data:
+    catalog/services/<name>.yaml   one file per service (no local paths)
+    catalog/groups/<name>.yaml     services that often change together
+    config/hub.yaml                Spec Kit repo identity, scan defaults, read-only agents
+
+Per-engineer, gitignored data written by this tool:
+    local/workspace.yaml           where this engineer's checkouts live
+    .opencode/opencode.jsonc       generated OpenCode references and path permissions
+    local/quest-ai.local.code-workspace
+    local/scopes/<feature>/        generated scope instructions and workspace
+
+Feature scopes live next to their spec: <quest-ai-speckit>/specs/<feature>/scope.yaml.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HUB = Path(__file__).resolve().parent.parent
+CATALOG = HUB / "catalog"
+HUB_CONFIG = HUB / "config" / "hub.yaml"
+LOCAL = HUB / "local"
+WORKSPACE = LOCAL / "workspace.yaml"
+LEGACY_WORKSPACE = HUB / ".agentic" / "local" / "workspace.yaml"
+GENERATED_CONFIG = HUB / ".opencode" / "opencode.jsonc"
+GENERATED_CODE_WORKSPACE = LOCAL / "quest-ai.local.code-workspace"
+SCOPES_OUT = LOCAL / "scopes"
+SCOPE_FILE = "scope.yaml"
+SKIP_DIRS = {"node_modules", "vendor", ".git", "dist", "build", ".cache"}
+CONFIG_SCAN_PATTERNS = (".env.dist", ".env.production", "docker-compose*.yml", "docker-compose*.yaml", "config/services.yaml", "hub.yml")
+CONTRACT_PATTERNS = ("docs/api/*.yaml", "docs/api/*.yml", "**/openapi*.yaml", "**/openapi*.yml", "protobuf/proto/**/*.proto")
+
+
+# --------------------------------------------------------------------------
+# Minimal YAML subset (block maps, block lists, inline flat lists, scalars).
+# Adapted from agentic-init scope.py so catalog files stay compatible.
+# --------------------------------------------------------------------------
+
+KEY_RE = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.\-/]*):(?:\s+(.*)|$)")
+
+
+class YamlError(ValueError):
+    pass
+
+
+def _strip_comment(text: str) -> str:
+    quote = None
+    for index, char in enumerate(text):
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == "#" and (index == 0 or text[index - 1] in " \t"):
+            return text[:index].rstrip()
+    return text.rstrip()
+
+
+def _split_inline(text: str) -> list[str]:
+    parts, current, quote = [], "", None
+    for char in text:
+        if quote:
+            current += char
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+            current += char
+        elif char == ",":
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    if current.strip() or parts:
+        parts.append(current)
+    return parts
+
+
+def _scalar(token: str):
+    token = token.strip()
+    if token == "":
+        return None
+    if token.startswith('"'):
+        try:
+            return json.loads(token)
+        except json.JSONDecodeError as exc:
+            raise YamlError(f"Invalid quoted string: {token}") from exc
+    if token.startswith("'") and token.endswith("'") and len(token) >= 2:
+        return token[1:-1].replace("''", "'")
+    if token.startswith("[") and token.endswith("]"):
+        return [_scalar(part) for part in _split_inline(token[1:-1])]
+    lowered = token.lower()
+    if lowered in {"true", "false"}:
+        return lowered == "true"
+    if lowered in {"null", "~"}:
+        return None
+    if re.fullmatch(r"-?\d+", token):
+        return int(token)
+    return token
+
+
+def parse_yaml(text: str):
+    lines = []
+    for raw in text.splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if "\t" in raw[: len(raw) - len(raw.lstrip())]:
+            raise YamlError("Tabs are not allowed for indentation")
+        content = _strip_comment(raw.strip())
+        if content:
+            lines.append([len(raw) - len(raw.lstrip(" ")), content])
+    if not lines:
+        return {}
+    value, index = _block(lines, 0, lines[0][0])
+    if index != len(lines):
+        raise YamlError(f"Unexpected content: {lines[index][1]}")
+    return value
+
+
+def _is_item(content: str) -> bool:
+    return content == "-" or content.startswith("- ")
+
+
+def _block(lines, index, indent):
+    return _list(lines, index, indent) if _is_item(lines[index][1]) else _map(lines, index, indent)
+
+
+def _map(lines, index, indent):
+    result = {}
+    while index < len(lines) and lines[index][0] == indent and not _is_item(lines[index][1]):
+        match = KEY_RE.match(lines[index][1])
+        if not match:
+            raise YamlError(f"Expected 'key: value', got: {lines[index][1]}")
+        key, rest = match.group(1), match.group(2)
+        index += 1
+        if rest:
+            result[key] = _scalar(rest)
+            continue
+        if index < len(lines) and (lines[index][0] > indent or (lines[index][0] == indent and _is_item(lines[index][1]))):
+            result[key], index = _block(lines, index, lines[index][0])
+        else:
+            result[key] = None
+    return result, index
+
+
+def _list(lines, index, indent):
+    result = []
+    while index < len(lines) and lines[index][0] == indent and _is_item(lines[index][1]):
+        content = lines[index][1]
+        rest = content[1:].lstrip()
+        if not rest:
+            index += 1
+            if index < len(lines) and lines[index][0] > indent:
+                item, index = _block(lines, index, lines[index][0])
+                result.append(item)
+            else:
+                result.append(None)
+        elif KEY_RE.match(rest):
+            lines[index] = [indent + (len(content) - len(rest)), rest]
+            item, index = _map(lines, index, lines[index][0])
+            result.append(item)
+        else:
+            result.append(_scalar(rest))
+            index += 1
+    return result, index
+
+
+def _needs_quotes(text: str) -> bool:
+    if text == "" or text != text.strip():
+        return True
+    if text[0] in "-?:,[]{}#&*!|>'\"%@`" or ": " in text or " #" in text or text.endswith(":") or "," in text:
+        return True
+    return text.lower() in {"true", "false", "null", "~"} or bool(re.fullmatch(r"-?\d+", text))
+
+
+def _dump_scalar(value) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    text = str(value)
+    return json.dumps(text) if _needs_quotes(text) or "\n" in text else text
+
+
+def dump_yaml(value, indent: int = 0) -> str:
+    pad, out = " " * indent, []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(item, dict) and item:
+                out += [f"{pad}{key}:", dump_yaml(item, indent + 2)]
+            elif isinstance(item, list) and item:
+                inline = "[" + ", ".join(_dump_scalar(entry) for entry in item) + "]"
+                if all(not isinstance(entry, (dict, list)) for entry in item) and len(inline) <= 72:
+                    out.append(f"{pad}{key}: {inline}")
+                else:
+                    out += [f"{pad}{key}:", dump_yaml(item, indent + 2)]
+            elif isinstance(item, (dict, list)):
+                out.append(f"{pad}{key}: {'{}' if isinstance(item, dict) else '[]'}")
+            else:
+                out.append(f"{pad}{key}: {_dump_scalar(item)}")
+    else:
+        for item in value:
+            if isinstance(item, dict) and item:
+                body = dump_yaml(item, indent + 2).splitlines()
+                out.append(f"{pad}- {body[0].lstrip()}")
+                out.extend(body[1:])
+            else:
+                out.append(f"{pad}- {_dump_scalar(item)}")
+    return "\n".join(out)
+
+
+def read_yaml(path: Path):
+    try:
+        return parse_yaml(path.read_text(encoding="utf-8"))
+    except YamlError as exc:
+        raise SystemExit(f"{path}: {exc}") from exc
+
+
+def write_yaml(path: Path, data, header: str = "") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    prefix = "".join(f"# {line}\n" for line in header.splitlines())
+    path.write_text(prefix + dump_yaml(data) + "\n", encoding="utf-8")
+
+
+def as_list(value) -> list:
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+# --------------------------------------------------------------------------
+# Hub model
+# --------------------------------------------------------------------------
+
+def hub_config() -> dict:
+    return read_yaml(HUB_CONFIG) if HUB_CONFIG.exists() else {}
+
+
+def speckit_alias() -> str:
+    return str((hub_config().get("speckit") or {}).get("alias") or "quest-ai-speckit")
+
+
+def load_entries(kind: str) -> dict[str, dict]:
+    entries = {}
+    for path in sorted((CATALOG / kind).glob("*.yaml")):
+        data = read_yaml(path)
+        if not isinstance(data, dict):
+            raise SystemExit(f"{path}: expected a mapping")
+        name = str(data.get("name") or path.stem)
+        if name != path.stem:
+            raise SystemExit(f"{path}: name '{name}' must match the file name")
+        entries[name] = data
+    return entries
+
+
+def load_workspace() -> dict:
+    """Return {'speckit': str|None, 'paths': {name: path}}. Falls back to the legacy agentic-init file."""
+    source = WORKSPACE if WORKSPACE.exists() else LEGACY_WORKSPACE if LEGACY_WORKSPACE.exists() else None
+    data = read_yaml(source) if source else {}
+    data = data if isinstance(data, dict) else {}
+    return {
+        "speckit": data.get("speckit"),
+        "paths": {str(k): str(v) for k, v in (data.get("paths") or {}).items()},
+    }
+
+
+def save_workspace(workspace: dict) -> None:
+    data = {}
+    if workspace.get("speckit"):
+        data["speckit"] = workspace["speckit"]
+    data["paths"] = dict(sorted(workspace["paths"].items()))
+    write_yaml(WORKSPACE, data, "Machine-local checkout paths for this engineer. Not committed. Managed by bin/qai.")
+
+
+def expand(path: str) -> Path:
+    return Path(os.path.expanduser(path)).resolve()
+
+
+def repo_slug(url: str) -> str | None:
+    """Normalise a git remote URL to 'owner/repo' (lower case)."""
+    match = re.search(r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", url.strip())
+    return f"{match.group(1)}/{match.group(2)}".lower() if match else None
+
+
+def origin_slug(path: Path) -> str | None:
+    try:
+        out = subprocess.run(["git", "-C", str(path), "remote", "get-url", "origin"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return repo_slug(out.stdout) if out.returncode == 0 else None
+
+
+def find_git_repos(root: Path, depth: int = 4) -> list[Path]:
+    found = []
+    root = root.resolve()
+    for current, dirs, _files in os.walk(root):
+        here = Path(current)
+        if (here / ".git").exists():
+            # Keep descending: some engineers keep service repos nested inside another repo (e.g. ~/code/eib).
+            found.append(here)
+        if len(here.relative_to(root).parts) >= depth:
+            dirs[:] = []
+            continue
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+    return found
+
+
+# --------------------------------------------------------------------------
+# Generated OpenCode config and VS Code workspace
+# --------------------------------------------------------------------------
+
+def render_opencode_config(catalog: dict, workspace: dict) -> dict:
+    references, allows = {}, []
+    speckit = workspace.get("speckit")
+    if speckit:
+        references[speckit_alias()] = {
+            "path": speckit,
+            "description": "Spec Kit setup and feature specs for all Quest projects (specs/<feature>/ with spec, plan, tasks and scope.yaml). Write specs here and run .specify scripts with this as the working directory.",
+        }
+        allows.append(speckit)
+    for name, path in sorted(workspace["paths"].items()):
+        service = catalog.get(name)
+        if not service or not Path(path).is_dir():
+            continue
+        description = str(service.get("description") or name).rstrip(".")
+        references[name] = {"path": path, "description": f"{description}. Catalog: catalog/services/{name}.yaml"}
+        allows.append(path)
+    rules = [{"action": "external_directory", "resource": f"{path}/*", "effect": "allow"} for path in allows]
+    agents = {name: {"permissions": rules} for name in as_list(hub_config().get("read_only_agents"))}
+    config = {"$schema": "https://opencode.ai/config.json", "references": references, "permissions": rules, "agents": agents}
+    if speckit and (Path(speckit) / ".github" / "skills").is_dir():
+        # Spec Kit skills live in quest-ai-speckit; register them by absolute path for this engineer.
+        config["skills"] = [str(Path(speckit) / ".github" / "skills")]
+    return config
+
+
+def run_sync(_args=None) -> int:
+    catalog = load_entries("services")
+    workspace = load_workspace()
+    if not WORKSPACE.exists() and LEGACY_WORKSPACE.exists():
+        save_workspace(workspace)
+        print(f"migrated paths from {LEGACY_WORKSPACE.relative_to(HUB)} to {WORKSPACE.relative_to(HUB)}")
+    config = render_opencode_config(catalog, workspace)
+    GENERATED_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    GENERATED_CONFIG.write_text(
+        "// GENERATED by bin/qai sync from local/workspace.yaml and catalog/. Do not edit; not committed.\n"
+        + json.dumps(config, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    folders = [{"name": "quest-ai-orchestrator", "path": str(HUB)}]
+    folders += [{"name": alias, "path": ref["path"]} for alias, ref in config["references"].items()]
+    GENERATED_CODE_WORKSPACE.parent.mkdir(parents=True, exist_ok=True)
+    GENERATED_CODE_WORKSPACE.write_text(json.dumps({"folders": folders}, indent=2) + "\n", encoding="utf-8")
+    print(f"wrote {GENERATED_CONFIG.relative_to(HUB)} ({len(config['references'])} references)")
+    print(f"wrote {GENERATED_CODE_WORKSPACE.relative_to(HUB)}")
+    missing = [n for n, p in workspace["paths"].items() if not Path(p).is_dir()]
+    for name in missing:
+        print(f"warning: path for '{name}' does not exist: {workspace['paths'][name]}")
+    unknown = [n for n in workspace["paths"] if n not in catalog]
+    for name in unknown:
+        print(f"warning: '{name}' is in local/workspace.yaml but not in the catalog")
+    if not workspace.get("speckit"):
+        print("warning: quest-ai-speckit path not set; run `bin/qai init --speckit <path>`")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# init, set-path, remove, list, doctor
+# --------------------------------------------------------------------------
+
+def run_init(args) -> int:
+    catalog = load_entries("services")
+    by_slug = {str(s.get("repo", "")).lower(): n for n, s in catalog.items() if s.get("repo")}
+    speckit_slugs = {str(s).lower() for s in as_list((hub_config().get("speckit") or {}).get("repos"))}
+    only = {s.strip() for s in (args.only or "").split(",") if s.strip()}
+    workspace = load_workspace()
+    scan = args.scan or as_list(hub_config().get("scan_defaults")) or ["~/code"]
+    for root in scan:
+        root_path = expand(root)
+        if not root_path.is_dir():
+            print(f"skipped scan root (not a directory): {root}")
+            continue
+        for repo in find_git_repos(root_path):
+            slug = origin_slug(repo)
+            if not slug:
+                continue
+            if slug in speckit_slugs and (args.force or not workspace.get("speckit")):
+                workspace["speckit"] = str(repo)
+                print(f"quest-ai-speckit: {repo}")
+            name = by_slug.get(slug)
+            if not name or (only and name not in only):
+                continue
+            if name in workspace["paths"] and not args.force and workspace["paths"][name] != str(repo):
+                print(f"{name}: keeping {workspace['paths'][name]} (also found {repo}; use --force to replace)")
+                continue
+            workspace["paths"][name] = str(repo)
+            print(f"{name}: {repo}")
+    if args.speckit:
+        workspace["speckit"] = str(expand(args.speckit))
+    not_found = sorted(set(catalog) - set(workspace["paths"]) - (set() if not only else set(catalog) - only))
+    if not_found:
+        print("not checked out on this machine (fine if you don't work on them): " + ", ".join(not_found))
+    save_workspace(workspace)
+    print(f"saved {WORKSPACE.relative_to(HUB)}")
+    return run_sync()
+
+
+def run_set_path(args) -> int:
+    catalog = load_entries("services")
+    workspace = load_workspace()
+    for pair in args.path:
+        name, sep, raw = pair.partition("=")
+        if not sep:
+            raise SystemExit(f"expected NAME=PATH, got: {pair}")
+        target = expand(raw)
+        if not target.is_dir():
+            raise SystemExit(f"not a directory: {target}")
+        if name == speckit_alias():
+            workspace["speckit"] = str(target)
+        elif name not in catalog:
+            raise SystemExit(f"'{name}' is not in the catalog; use `bin/qai add-service {name} {raw}`")
+        else:
+            expected, actual = str(catalog[name].get("repo", "")).lower(), origin_slug(target)
+            if expected and actual and expected != actual:
+                print(f"warning: {target} has origin {actual}, catalog expects {expected}")
+            workspace["paths"][name] = str(target)
+        print(f"{name}: {target}")
+    save_workspace(workspace)
+    return run_sync()
+
+
+def run_remove(args) -> int:
+    workspace = load_workspace()
+    for name in args.name:
+        if workspace["paths"].pop(name, None) is None:
+            print(f"{name}: not registered")
+        else:
+            print(f"{name}: removed from local/workspace.yaml (catalog entry kept)")
+    save_workspace(workspace)
+    return run_sync()
+
+
+def run_list(_args) -> int:
+    catalog = load_entries("services")
+    workspace = load_workspace()
+    print(f"{speckit_alias()}: {workspace.get('speckit') or '(not set)'}")
+    for name, service in catalog.items():
+        path = workspace["paths"].get(name)
+        status = path if path and Path(path).is_dir() else (f"MISSING {path}" if path else "(not checked out)")
+        print(f"{name:32} {service.get('kind', '?'):9} {status}")
+    return 0
+
+
+def run_doctor(_args) -> int:
+    problems = []
+    catalog = load_entries("services")
+    workspace = load_workspace()
+    if not WORKSPACE.exists():
+        problems.append("local/workspace.yaml missing; run `bin/qai init`")
+    speckit = workspace.get("speckit")
+    if not speckit or not (Path(speckit) / ".specify").is_dir():
+        problems.append(f"quest-ai-speckit not set or has no .specify/: {speckit}")
+    for name, path in workspace["paths"].items():
+        if name not in catalog:
+            problems.append(f"{name}: not in catalog")
+        elif not Path(path).is_dir():
+            problems.append(f"{name}: path missing {path}")
+        else:
+            expected, actual = str(catalog[name].get("repo", "")).lower(), origin_slug(Path(path))
+            if expected and actual and expected != actual:
+                problems.append(f"{name}: origin {actual} does not match catalog {expected}")
+    if not GENERATED_CONFIG.exists():
+        problems.append(".opencode/opencode.jsonc not generated; run `bin/qai sync`")
+    elif WORKSPACE.exists() and GENERATED_CONFIG.stat().st_mtime < WORKSPACE.stat().st_mtime:
+        problems.append(".opencode/opencode.jsonc is older than local/workspace.yaml; run `bin/qai sync`")
+    from shutil import which
+    if not which("python"):
+        problems.append("`python` command not found (only matters for tools that call it; see docs)")
+    profile = Path.home() / ".config" / "opencode" / "activity" / "profile.md"
+    print(f"timesheet profile: {'present' if profile.exists() else 'not set up (optional; run /setup timesheets)'}")
+    for line in problems or ["no problems found"]:
+        print(("problem: " if problems else "") + line)
+    return 1 if problems else 0
+
+
+# --------------------------------------------------------------------------
+# add-service (seeding)
+# --------------------------------------------------------------------------
+
+def detect(target: Path) -> tuple[list[str], set[str], set[str]]:
+    detected, skills, agents = [], set(), set()
+    if (target / ".github" / "workflows").is_dir():
+        detected.append("GitHub Actions workflows detected")
+        skills.add("github-actions-automation")
+        agents.add("infrastructure-expert")
+    package = target / "package.json"
+    if package.exists():
+        text = package.read_text(encoding="utf-8", errors="replace")
+        detected.append("Node package manifest detected")
+        skills |= {"nodejs-npm-vite-testing", "npm-audit", "frontend-build-dependencies-testing"}
+        agents.add("services-expert")
+        for token, skill in (("\"vue\"", "vue"), ("\"react\"", "react"), ("typescript", "typescript")):
+            if token in text:
+                detected.append(f"{skill.capitalize()} dependency detected")
+                skills.add(skill)
+    composer = target / "composer.json"
+    if composer.exists():
+        text = composer.read_text(encoding="utf-8", errors="replace")
+        detected.append("Composer project detected")
+        skills |= {"composer-audit", "owasp-dependency-check"}
+        agents.add("services-expert")
+        if "symfony/" in text:
+            detected.append("Symfony dependency detected")
+            skills.add("php-symfony")
+        if "doctrine/" in text:
+            detected.append("ORM dependency detected")
+            skills |= {"orm", "sql", "data-modelling"}
+            agents.add("data-modelling-database-expert")
+    if any(target.glob("Dockerfile*")) or any(target.glob("docker-compose*.y*ml")) or (target / "docker").is_dir():
+        detected.append("Container files detected")
+        skills.add("trivy-scanner")
+    return detected, skills, agents
+
+
+def find_contracts(target: Path) -> list[str]:
+    found = set()
+    for pattern in CONTRACT_PATTERNS:
+        for path in target.glob(pattern):
+            relative = path.relative_to(target)
+            if path.is_file() and not SKIP_DIRS & set(relative.parts):
+                found.add(relative.as_posix())
+    return sorted(found)
+
+
+def find_candidate_dependencies(target: Path, own: str, known: list[str]) -> list[dict]:
+    files = [p for pattern in CONFIG_SCAN_PATTERNS for p in target.glob(pattern) if p.is_file()]
+    found = {}
+    for name in known:
+        if name == own:
+            continue
+        regex = re.compile(rf"(?<![a-z0-9]){re.escape(name.lower().replace('-', '_'))}(?![a-z0-9])")
+        for path in sorted(files):
+            for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+                if name not in found and regex.search(line.lower().replace("-", "_")):
+                    found[name] = {"service": name, "via": "unknown", "verified": False,
+                                   "evidence": f"{path.relative_to(target).as_posix()}:{number} mentions '{name}'"}
+    return list(found.values())
+
+
+def run_add_service(args) -> int:
+    target = expand(args.path)
+    if not target.is_dir():
+        raise SystemExit(f"not a directory: {target}")
+    catalog = load_entries("services")
+    destination = CATALOG / "services" / f"{args.name}.yaml"
+    if destination.exists() and not args.force:
+        print(f"{args.name}: catalog entry exists, kept (use --force to regenerate)")
+    else:
+        detected, skills, agents = detect(target)
+        kind = "backend" if (target / "composer.json").exists() else "frontend" if (target / "package.json").exists() else "unknown"
+        entry = {
+            "name": args.name, "description": args.description or "", "kind": kind,
+            "repo": origin_slug(target) or "", "owner": "quest", "runtime": "", "verified": False,
+            "detected": detected, "agents": sorted(agents), "skills": sorted(skills),
+            "contracts": find_contracts(target),
+            "depends_on": find_candidate_dependencies(target, args.name, sorted(set(catalog) | {args.name})),
+        }
+        write_yaml(destination, entry, "Seeded by `bin/qai add-service`. Fields marked verified: false are drafts; review and correct them.")
+        print(f"{args.name}: wrote {destination.relative_to(HUB)}")
+    if args.group:
+        group_path = CATALOG / "groups" / f"{args.group}.yaml"
+        if not group_path.exists():
+            raise SystemExit(f"unknown group: {args.group}")
+        text = group_path.read_text(encoding="utf-8")
+        group = read_yaml(group_path)
+        if args.name not in as_list(group.get("services")):
+            # Append to the services list in place, keeping comments and notes untouched.
+            lines, out, inserted, in_services = text.splitlines(), [], False, False
+            for line in lines:
+                if in_services and not inserted and not line.startswith("  - "):
+                    out.append(f"  - {args.name}")
+                    inserted = True
+                in_services = in_services or line.startswith("services:")
+                out.append(line)
+            if not inserted:
+                out.append(f"  - {args.name}")
+            group_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+            print(f"{args.name}: added to group {args.group}")
+    workspace = load_workspace()
+    workspace["paths"][args.name] = str(target)
+    save_workspace(workspace)
+    print(f"{args.name}: recorded {target} in {WORKSPACE.relative_to(HUB)}")
+    print("next: review the drafted description and depends_on edges, then commit the catalog change")
+    return run_sync()
+
+
+# --------------------------------------------------------------------------
+# scope (specs live in quest-ai-speckit)
+# --------------------------------------------------------------------------
+
+def specs_dir() -> Path:
+    speckit = load_workspace().get("speckit")
+    if not speckit or not Path(speckit).is_dir():
+        raise SystemExit("quest-ai-speckit path not set; run `bin/qai init --speckit <path>`")
+    return Path(speckit) / "specs"
+
+
+def load_scope(feature: str) -> dict:
+    path = specs_dir() / feature / SCOPE_FILE
+    if not path.exists():
+        raise SystemExit(f"no scope for '{feature}': {path} not found; create it with `bin/qai scope init`")
+    data = read_yaml(path)
+    services = []
+    for item in as_list(data.get("services")):
+        entry = {"name": item} if isinstance(item, str) else dict(item)
+        if "name" not in entry:
+            raise SystemExit(f"{path}: every service needs a name")
+        services.append(entry)
+    data["services"] = services
+    data.setdefault("feature", feature)
+    return data
+
+
+def resolve(scope: dict) -> dict:
+    catalog, groups, paths = load_entries("services"), load_entries("groups"), load_workspace()["paths"]
+    warnings, names = [], [e["name"] for e in scope["services"]]
+    group_name = scope.get("group")
+    group = groups.get(group_name) if group_name else None
+    if group_name and group is None:
+        warnings.append(f"group '{group_name}' is not in the catalog")
+    agents, skills = {}, {}
+    for name in names:
+        service = catalog.get(name)
+        if service is None:
+            warnings.append(f"service '{name}' is not in the catalog; run `bin/qai add-service`")
+            continue
+        for agent in as_list(service.get("agents")):
+            agents.setdefault(agent, set()).add(name)
+        for skill in as_list(service.get("skills")):
+            skills.setdefault(skill, set()).add(name)
+        if name not in paths:
+            warnings.append(f"'{name}' is not checked out on this machine; run `bin/qai set-path {name}=<path>`")
+        elif not Path(paths[name]).is_dir():
+            warnings.append(f"local path for '{name}' does not exist: {paths[name]}")
+    in_scope, internal, impacted = set(names), [], {}
+    for name, service in catalog.items():
+        for dep in as_list(service.get("depends_on")):
+            target = dep.get("service") if isinstance(dep, dict) else dep
+            via = dep.get("via", "unknown") if isinstance(dep, dict) else "unknown"
+            if name in in_scope and target in in_scope:
+                internal.append({"from": name, "to": target, "via": via, "contract": dep.get("contract") if isinstance(dep, dict) else None,
+                                 "verified": bool(dep.get("verified")) if isinstance(dep, dict) else False})
+            elif name in in_scope:
+                impacted.setdefault(target, []).append(f"provider of {name} ({via})")
+            elif target in in_scope:
+                impacted.setdefault(name, []).append(f"consumer of {target} ({via})")
+    for member in as_list((group or {}).get("services")):
+        if member not in in_scope:
+            impacted.setdefault(member, []).append(f"member of group {group_name}")
+    return {"feature": scope["feature"], "group": group_name, "services": scope["services"], "catalog": catalog, "paths": paths,
+            "agents": {k: sorted(v) for k, v in sorted(agents.items())}, "skills": {k: sorted(v) for k, v in sorted(skills.items())},
+            "internal": internal, "impacted": impacted, "warnings": warnings}
+
+
+def render_report(r: dict) -> str:
+    lines = [f"feature: {r['feature']}"] + ([f"group: {r['group']}"] if r["group"] else []) + ["services in scope:"]
+    for e in r["services"]:
+        lines.append(f"  - {e['name']} [{e.get('role', 'change')}] {r['catalog'].get(e['name'], {}).get('kind', '?')} {r['paths'].get(e['name'], '(not checked out)')}")
+    if r["internal"]:
+        lines.append("integrations between in-scope services:")
+        lines += [f"  - {x['from']} -> {x['to']} via {x['via']}{'' if x['verified'] else ' (unverified)'}" for x in r["internal"]]
+    lines.append("agents:")
+    lines += [f"  - {k}: {', '.join(v)}" for k, v in r["agents"].items()]
+    lines.append("skills:")
+    lines += [f"  - {k}: {', '.join(v)}" for k, v in r["skills"].items()]
+    if r["impacted"]:
+        lines.append("not in scope but possibly impacted (suggestions; confirm):")
+        lines += [f"  - {k}: {'; '.join(sorted(set(v)))}" for k, v in sorted(r["impacted"].items())]
+    if r["warnings"]:
+        lines.append("warnings:")
+        lines += [f"  - {w}" for w in r["warnings"]]
+    return "\n".join(lines)
+
+
+def run_scope_init(args) -> int:
+    catalog, groups = load_entries("services"), load_entries("groups")
+    if args.group and args.group not in groups:
+        raise SystemExit(f"unknown group '{args.group}'; known: {', '.join(groups) or 'none'}")
+    names = [s.strip() for s in (args.services or "").split(",") if s.strip()]
+    if not names:
+        if not args.group:
+            raise SystemExit("give --services, or --group to start from every member of the group")
+        names = list(as_list(groups[args.group].get("services")))
+    unknown = [n for n in names if n not in catalog]
+    if unknown:
+        raise SystemExit("not in the catalog: " + ", ".join(unknown))
+    roles = {}
+    for pair in args.role or []:
+        name, _, role = pair.partition("=")
+        roles[name] = role
+    path = specs_dir() / args.feature / SCOPE_FILE
+    if path.exists() and not args.force:
+        raise SystemExit(f"{path} exists; edit it directly or pass --force")
+    data = {"feature": args.feature}
+    if args.group:
+        data["group"] = args.group
+    data["services"] = [{"name": n, "role": roles.get(n, "change")} for n in dict.fromkeys(names)]
+    write_yaml(path, data, "Services this feature touches. Roles are free text (e.g. owner, consumer, contract-only).")
+    print(f"wrote {path}")
+    return 0
+
+
+def run_scope_show(args) -> int:
+    resolved = resolve(load_scope(args.feature))
+    print(render_report(resolved))
+    return 1 if args.strict and resolved["warnings"] else 0
+
+
+def run_scope_generate(args) -> int:
+    resolved = resolve(load_scope(args.feature))
+    print(render_report(resolved))
+    out = SCOPES_OUT / args.feature
+    out.mkdir(parents=True, exist_ok=True)
+    present = [e for e in resolved["services"] if e["name"] in resolved["paths"]]
+    lines = [f"# Feature scope: {args.feature}", "",
+             f"Generated by `bin/qai scope generate` from `{speckit_alias()}/specs/{args.feature}/scope.yaml`. Do not edit.", "",
+             "## Rules", "",
+             "- Change code only in the services listed in the report below. Spec Kit artifacts live in quest-ai-speckit.",
+             "- If the work needs another service, stop and propose adding it to scope.yaml, then wait for confirmation.",
+             "- Integrate with services outside the scope through their contracts only.",
+             "- In tasks.md, group tasks under one `## Service: <name>` heading per in-scope service.",
+             f"- Use the branch name `feature/{args.feature}` in every in-scope service.", "",
+             "## Report", "", "```text", render_report(resolved), "```"]
+    (out / "scope.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    folders = [{"name": "quest-ai-orchestrator", "path": str(HUB)}]
+    speckit = load_workspace().get("speckit")
+    if speckit:
+        folders.append({"name": speckit_alias(), "path": speckit})
+    folders += [{"name": e["name"], "path": resolved["paths"][e["name"]]} for e in present]
+    (out / f"{args.feature}.code-workspace").write_text(json.dumps({"folders": folders}, indent=2) + "\n", encoding="utf-8")
+    print(f"generated: {(out / 'scope.md').relative_to(HUB)}, {(out / (args.feature + '.code-workspace')).relative_to(HUB)}")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="qai", description="Map Quest repositories on this machine and scope features across them.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init", help="Find checkouts by git origin, record them in local/workspace.yaml and sync.")
+    p.add_argument("--scan", action="append", metavar="DIR", help="Directory to scan (repeatable). Default: config/hub.yaml scan_defaults.")
+    p.add_argument("--speckit", metavar="PATH", help="Path to the quest-ai-speckit checkout.")
+    p.add_argument("--only", metavar="A,B", help="Register only these catalog services.")
+    p.add_argument("--force", action="store_true", help="Replace paths that are already registered.")
+    p.set_defaults(func=run_init)
+
+    p = sub.add_parser("sync", help="Regenerate .opencode/opencode.jsonc and the local VS Code workspace.")
+    p.set_defaults(func=run_sync)
+
+    p = sub.add_parser("set-path", help="Record where a catalog service (or quest-ai-speckit) lives on this machine.")
+    p.add_argument("path", nargs="+", metavar="NAME=PATH")
+    p.set_defaults(func=run_set_path)
+
+    p = sub.add_parser("remove", help="Unregister services from local/workspace.yaml (catalog unchanged).")
+    p.add_argument("name", nargs="+")
+    p.set_defaults(func=run_remove)
+
+    sub.add_parser("list", help="Show catalog services and where they are checked out.").set_defaults(func=run_list)
+    sub.add_parser("doctor", help="Check local setup.").set_defaults(func=run_doctor)
+
+    p = sub.add_parser("add-service", help="Seed a catalog entry for a new service, record its path and sync.")
+    p.add_argument("name")
+    p.add_argument("path")
+    p.add_argument("--group", help="Catalog group to add it to.")
+    p.add_argument("--description", help="One-line description.")
+    p.add_argument("--force", action="store_true", help="Regenerate an existing catalog entry.")
+    p.set_defaults(func=run_add_service)
+
+    scope = sub.add_parser("scope", help="Scope a feature to the services it touches.").add_subparsers(dest="scope_command", required=True)
+    p = scope.add_parser("init", help="Create <quest-ai-speckit>/specs/<feature>/scope.yaml.")
+    p.add_argument("--feature", required=True)
+    p.add_argument("--group")
+    p.add_argument("--services", help="Comma-separated services (default: every group member).")
+    p.add_argument("--role", action="append", metavar="NAME=ROLE")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(func=run_scope_init)
+    p = scope.add_parser("show", help="Report scope, agents, skills and possibly impacted services.")
+    p.add_argument("--feature", required=True)
+    p.add_argument("--strict", action="store_true", help="Exit 1 on warnings.")
+    p.set_defaults(func=run_scope_show)
+    p = scope.add_parser("generate", help="Write local/scopes/<feature>/ instructions and VS Code workspace.")
+    p.add_argument("--feature", required=True)
+    p.set_defaults(func=run_scope_generate)
+    return parser
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

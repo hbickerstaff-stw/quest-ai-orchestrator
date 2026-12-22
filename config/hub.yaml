@@ -1,0 +1,12 @@
+# Committed hub settings shared by every engineer. Machine-local paths live in local/workspace.yaml.
+# GitHub owner/repo slugs that identify the Spec Kit repository when scanning for checkouts.
+speckit:
+  alias: quest-ai-speckit
+  repos:
+    - hbickerstaff-stw/quest-ai-speckit
+    - hbickerstaff-stw/ai-speckit-orchestrator
+# Directories qai init scans when no --scan is given. Each engineer can pass their own.
+scan_defaults:
+  - ~/code
+# Read-only agents that need an explicit external_directory allow for each registered repository.
+read_only_agents: [code-reviewer, security-reviewer, privacy-reviewer]
