@@ -9,14 +9,16 @@ Build a timesheet **draft** from evidence. Nothing is ever written to Jira, Conf
 
 ## Inputs
 
-- Profile: `~/.config/opencode/activity/profile.md`. Read it first. It holds identity, timezone, estimation settings, the admin allowance and epic aliases.
+- Team defaults: `config/timesheet-defaults.yaml` (timezone, Jira project, admin, security and fallback epics, estimation settings).
+- Profile: `~/.config/opencode/activity/profile.md`. Read it first. It holds identity and any values that override the team defaults, plus optional meetings and epic aliases.
+- Settings below are named after the defaults file (for example `admin.epic`). Use the profile's value when it sets one, otherwise the default. State the effective values in Assumptions.
 - Evidence format: `reference/evidence-schema.md`.
 - Source guides: `reference/git.md`, `reference/jira.md`, `reference/confluence.md`, `reference/opencode.md`.
 - Scripts: `scripts/git-activity.sh` and `scripts/oc-activity.sh`. Each takes exactly two arguments, `SINCE UNTIL`. Run them from the quest-ai-orchestrator root, for example `.opencode/skills/activity-sources/scripts/git-activity.sh 2026-12-14 2026-12-18`.
 
 ## Period
 
-Dates are inclusive and in Europe/London time. If no period is given, use Monday of the current week to today. Accept forms such as `last week`, `this week`, `2026-12-14..2026-12-18` or a single date, and state the resolved dates in the output.
+Dates are inclusive and in the effective `timezone`. If no period is given, use Monday of the current week to today. Accept forms such as `last week`, `this week`, `2026-12-14..2026-12-18` or a single date, and state the resolved dates in the output.
 
 ## Workflow
 
@@ -33,15 +35,15 @@ Dates are inclusive and in Europe/London time. If no period is given, use Monday
    3. Otherwise, use the profile's epic aliases.
    4. Otherwise, put the event in `Unmapped`.
    Ask `activity-jira` to resolve any ticket keys it didn't already return.
-   A ticket whose parent chain reaches no Epic goes to the profile's maintenance fallback epic (`DIY-7652`). Only events with no ticket at all stay in `Unmapped`.
-   Then apply the profile's epic overrides. Security-related epics and tickets (for example `DIY-10644`) are reported under `DIY-10473 Security activities`. Note each override in the daily detail.
-5. Add the profile's admin allowance: the configured hours (default 1.00 h) on each weekday in the period, to the admin epic (`DIY-7696`). Mark it as "daily admin allowance" in the detail.
+   A ticket whose parent chain reaches no Epic goes to `fallback.epic`. Only events with no ticket at all stay in `Unmapped`.
+   Then apply the security override: epics in `security.remap_epics`, and tickets, commits or sessions that match `security.keywords`, are reported under `security.epic`. Apply any other profile overrides too, and note each override in the daily detail and in a **Security mapping** section of the output.
+5. Add the admin allowance: `admin.hours_per_weekday` on each weekday in the period, to `admin.epic`. Mark it as "daily admin allowance" in the detail.
 6. Estimate time (below).
 7. Produce the output (below).
 
 ## Estimating time
 
-Use the profile's estimation settings. Defaults: 45-minute gap, 15-minute lead-in, 15-minute minimum.
+Use the effective `estimation` settings: `gap_minutes`, `lead_in_minutes`, `minimum_minutes` and `rounding_hours`.
 
 - Per day, sort timed events. Events closer together than the gap form one work block.
 - Within a block, assign each interval between consecutive events to the epic of the later event (the work that led up to it). Add the lead-in before the block's first event, assigned to that event's epic.
@@ -49,7 +51,7 @@ Use the profile's estimation settings. Defaults: 45-minute gap, 15-minute lead-i
 - The admin allowance is added after estimation, on top of the activity-based hours. Don't subtract it from other epics, since meeting times are unknown.
 - Events without a time, such as unconfirmed Confluence edits, add no hours. They show that the epic was touched that day; list them as evidence.
 - Don't clip to working hours. Report evenings and weekends.
-- Round each day and epic total to 0.25 h. Keep raw minutes in the detail section.
+- Round each day and epic total to `estimation.rounding_hours`. Keep raw minutes in the detail section.
 - Flag an epic-day whose evidence is all `low` confidence.
 
 The result is an estimate from activity timestamps, not tracked time. Thinking, reading, meetings that aren't listed and calls leave no evidence. Say so in the output.
@@ -57,7 +59,7 @@ The result is an estimate from activity timestamps, not tracked time. Thinking, 
 ## Output
 
 1. **Period and sources:** resolved dates, which sources returned data, and any source that failed.
-2. **Hours per epic per day:** a Markdown table. Rows are epics (`DIY-n Summary`), including `DIY-7696 Administrative activities and PTOs` with the admin allowance, plus `Unmapped`. Columns are the days in the period, then `Total`. Write column dates as day and short month, for example `4 Dec`, not `12-04`. Use decimal hours, and leave empty days blank.
+2. **Hours per epic per day:** a Markdown table. Rows are epics (`DIY-n Summary`), including the admin epic (`admin.epic` and its summary) with the admin allowance, plus `Unmapped`. Columns are the days in the period, then `Total`. Write column dates as day and short month, for example `4 Dec`, not `12-04`. Use decimal hours, and leave empty days blank.
 3. **Copy block:** the same table as tab-separated text in a fenced block, for pasting into the timesheet tool. Epics and hours only.
 4. **Daily detail:** for each day (headed like `Fri 4 Dec`), each epic with its full key and summary (for example `DIY-8960 Displayr small changes and improvements 2026`, never a shortened number) with hours, raw minutes, evidence count and the 3 most informative evidence lines (time, source, summary, ref).
 5. **Unmapped activity:** each item with time, source, summary and a suggested epic if one is likely. The user decides.

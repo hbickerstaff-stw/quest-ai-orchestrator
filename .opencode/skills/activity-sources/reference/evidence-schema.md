@@ -4,8 +4,8 @@ Every source returns evidence as JSON Lines: one JSON object per line, in a sing
 
 | Field | Required | Meaning |
 |---|---|---|
-| `date` | yes | `YYYY-MM-DD`, Europe/London |
-| `time` | yes | `HH:MM`, Europe/London, or `null` when only the date is known |
+| `date` | yes | `YYYY-MM-DD`, in the effective timezone |
+| `time` | yes | `HH:MM`, in the effective timezone, or `null` when only the date is known |
 | `end` | no | `HH:MM` when the event is a span, such as a meeting |
 | `source` | yes | `git`, `reflog`, `jira`, `confluence`, `opencode` or `meeting` |
 | `kind` | yes | `commit`, `checkout`, `rebase`, `merge`, `reset`, `transition`, `comment`, `field-change`, `issue-created`, `page-edit`, `page-created`, `prompt`, `reply` or `meeting` |

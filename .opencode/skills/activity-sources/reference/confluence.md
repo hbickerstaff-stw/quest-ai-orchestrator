@@ -20,7 +20,7 @@ type = page AND creator = currentUser() AND created >= "SINCE" AND created < "UN
 - If history can't confirm it: one `page-edit` with `time: null`, `confidence: low`, and say so.
 - Pages created in the period: `kind: page-created`, `confidence: high`.
 
-Convert times to Europe/London.
+Convert times to the effective timezone (profile, else `config/timesheet-defaults.yaml`).
 
 ## 3. Link to tickets
 

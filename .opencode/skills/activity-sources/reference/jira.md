@@ -24,7 +24,7 @@ project = DIY AND issuekey in updatedBy("ACCOUNT_ID", "SINCE", "UNTIL_PLUS_ONE")
 
 Worklogs are not collected, because the worklog tool returns every user's entries.
 
-Convert times to Europe/London. All of these are `confidence: high`.
+Convert times to the effective timezone (profile, else `config/timesheet-defaults.yaml`). All of these are `confidence: high`.
 
 ## 3. Resolve epics
 

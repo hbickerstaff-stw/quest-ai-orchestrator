@@ -6,7 +6,7 @@ Run:
 .opencode/skills/activity-sources/scripts/oc-activity.sh SINCE UNTIL
 ```
 
-It reads root sessions from the local OpenCode service with `opencode api get` and prints one row per user prompt and per completed assistant reply in the period. TSV columns: `source`, `datetime` (Europe/London), `directory`, `session`, `agent`, `kind` (`user` or `assistant`), `title`.
+It reads root sessions from the local OpenCode service with `opencode api get` and prints one row per user prompt and per completed assistant reply in the period. TSV columns: `source`, `datetime` (your timezone), `directory`, `session`, `agent`, `kind` (`user` or `assistant`), `title`.
 
 ## Converting to evidence
 

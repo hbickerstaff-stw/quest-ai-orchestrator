@@ -13,7 +13,7 @@ It prints a TSV with a header:
 | Column | Meaning |
 |---|---|
 | `source` | `commit` (authored by the user, any branch; stashes excluded) or `reflog` (local HEAD movement in this clone) |
-| `datetime` | ISO 8601 with offset, Europe/London. Commits use the author date |
+| `datetime` | ISO 8601 with offset, in your timezone. Commits use the author date |
 | `repo` | Catalog service name, or `quest-ai-speckit` |
 | `ref` | For commits, the ref it was reached from (`refs/heads/...` or `refs/remotes/...`). For reflog, `HEAD` |
 | `id` | Short hash |

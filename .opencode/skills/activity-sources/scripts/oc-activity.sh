@@ -9,7 +9,13 @@ since="${1:?$usage}"
 until="${2:?$usage}"
 profile="${ACTIVITY_PROFILE:-$HOME/.config/opencode/activity/profile.md}"
 profile_tz="$(grep -oE 'Timezone:[[:space:]]*[A-Za-z_]+/[A-Za-z_]+' "$profile" 2>/dev/null | head -1 | sed -E 's/Timezone:[[:space:]]*//' || true)"
-export TZ="${ACTIVITY_TZ:-${profile_tz:-Europe/London}}"
+defaults="$(cd "$(dirname "$0")/../../../.." && pwd)/config/timesheet-defaults.yaml"
+default_tz="$(sed -n 's/^timezone:[[:space:]]*//p' "$defaults" 2>/dev/null | head -1 || true)"
+export TZ="${ACTIVITY_TZ:-${profile_tz:-${default_tz:-Europe/London}}}"
+if [[ $# -ne 2 ]]; then
+  echo "$usage" >&2
+  exit 2
+fi
 
 date_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
 if [[ ! $since =~ $date_re || ! $until =~ $date_re ]]; then
