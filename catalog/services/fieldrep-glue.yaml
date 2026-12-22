@@ -1,0 +1,37 @@
+# Seeded by `agentic-init scope seed`. Fields marked verified: false are drafts; review and correct them.
+name: fieldrep-glue
+description: Backend for field reporting; reads survey and response data from questions and serves the responses UI
+kind: backend
+repo: Stagwell-Marketing-Cloud/quest-questdiy-fieldrep-glue
+owner: quest
+runtime: php
+verified: false
+detected:
+  - GitHub Actions workflows detected
+  - Node package manifest detected
+  - Composer project detected
+  - Symfony dependency detected
+  - ORM dependency detected
+agents: [data-modelling-database-expert, infrastructure-expert, services-expert]
+skills:
+  - composer-audit
+  - frontend-build-dependencies-testing
+  - github-actions-automation
+  - nodejs-npm-vite-testing
+  - npm-audit
+  - orm
+  - owasp-dependency-check
+  - php-symfony
+  - sql
+  - typescript
+contracts:
+  - docs/api/audience.yaml
+  - docs/api/common.yaml
+  - docs/api/field-reporting.yaml
+  - docs/api/questions.yaml
+depends_on:
+  - service: questions
+    via: http
+    contract: docs/api/questions.yaml
+    verified: false
+    evidence: config/services.yaml QUESTIONS_INTERNAL_URL; questions docs/api/field-reporting.yaml and responses.yaml

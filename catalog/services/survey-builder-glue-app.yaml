@@ -1,0 +1,38 @@
+# Seeded by `agentic-init scope seed`. Fields marked verified: false are drafts; review and correct them.
+name: survey-builder-glue-app
+description: Backend for the survey builder; stores builder surveys and publishes them to questions
+kind: backend
+repo: Stagwell-Marketing-Cloud/quest-questdiy-survey-builder-glue-app
+owner: quest
+runtime: php
+verified: false
+detected:
+  - GitHub Actions workflows detected
+  - Node package manifest detected
+  - Composer project detected
+  - Symfony dependency detected
+  - ORM dependency detected
+agents: [data-modelling-database-expert, infrastructure-expert, services-expert]
+skills:
+  - composer-audit
+  - frontend-build-dependencies-testing
+  - github-actions-automation
+  - nodejs-npm-vite-testing
+  - npm-audit
+  - orm
+  - owasp-dependency-check
+  - php-symfony
+  - sql
+  - typescript
+contracts: [docs/api/ai-proxy.yaml, docs/api/common.yaml, docs/api/main.yaml]
+depends_on:
+  - service: questions
+    via: http
+    contract: docs/api/management.yaml
+    verified: false
+    evidence: src/Service/Integration/QuestionsService.php and Enum/Api/QuestionsEndpoint.php (survey publish/fetch/validate); URL resolved through the hub service lookup
+  - service: ai-survey-generator
+    via: http
+    external: true
+    verified: false
+    evidence: docs/api/ai-proxy.yaml proxies AI requests

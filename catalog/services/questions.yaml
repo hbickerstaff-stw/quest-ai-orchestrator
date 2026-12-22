@@ -1,0 +1,42 @@
+# Seeded by `agentic-init scope seed`. Fields marked verified: false are drafts; review and correct them.
+name: questions
+description: Owns survey definitions and response data; serves management, participation, responses and field-reporting APIs
+kind: backend
+repo: Stagwell-Marketing-Cloud/quest-questdiy-questions
+owner: quest
+runtime: php
+verified: false
+detected:
+  - GitHub Actions workflows detected
+  - Node package manifest detected
+  - Vue dependency detected
+  - Composer project detected
+  - Symfony dependency detected
+  - SQL or migrations detected
+  - ORM dependency detected
+agents: [data-modelling-database-expert, infrastructure-expert, services-expert]
+skills:
+  - composer-audit
+  - data-modelling
+  - frontend-build-dependencies-testing
+  - github-actions-automation
+  - nodejs-npm-vite-testing
+  - npm-audit
+  - orm
+  - owasp-dependency-check
+  - php-symfony
+  - postgres
+  - sql
+  - typescript
+  - vue
+contracts:
+  - docs/api/field-reporting.yaml
+  - docs/api/management.yaml
+  - docs/api/participation.yaml
+  - docs/api/responses.yaml
+  - protobuf/proto/service.proto
+depends_on:
+  - service: fieldrep-glue
+    via: events
+    verified: false
+    evidence: hub.yml:181 subscribes to event fieldrep-glue.responses-disable

@@ -1,0 +1,36 @@
+# Seeded by `agentic-init scope seed`. Fields marked verified: false are drafts; review and correct them.
+name: survey-builder-spa
+description: Vue UI for building surveys
+kind: frontend
+repo: Stagwell-Marketing-Cloud/quest-questdiy-survey-builder-spa
+owner: quest
+runtime: ""
+verified: false
+detected:
+  - GitHub Actions workflows detected
+  - Node package manifest detected
+  - Vue dependency detected
+  - Vite/Vitest/Playwright dependency detected
+  - Container files detected
+agents: [infrastructure-expert, security-reviewer, services-expert]
+skills:
+  - frontend-build-dependencies-testing
+  - github-actions-automation
+  - nodejs-npm-vite-testing
+  - npm-audit
+  - owasp-dependency-check
+  - trivy-scanner
+  - typescript
+  - vue
+contracts: []
+depends_on:
+  - service: survey-builder-glue-app
+    via: http
+    contract: docs/api/main.yaml
+    verified: false
+    evidence: VITE_GLUE_URL; docs/architecture/backend-services.md section 1
+  - service: ai-survey-generator
+    via: http
+    external: true
+    verified: false
+    evidence: VITE_AISG_URL; docs/architecture/backend-services.md section 2

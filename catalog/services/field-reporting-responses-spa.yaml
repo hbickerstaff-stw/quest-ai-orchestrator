@@ -1,0 +1,36 @@
+# Seeded by `agentic-init scope seed`. Fields marked verified: false are drafts; review and correct them.
+name: field-reporting-responses-spa
+description: Vue UI for viewing and managing survey responses
+kind: frontend
+repo: Stagwell-Marketing-Cloud/quest-questdiy-fieldrep-responses-spa
+owner: quest
+runtime: ""
+verified: false
+detected:
+  - GitHub Actions workflows detected
+  - Node package manifest detected
+  - Vue dependency detected
+  - Vite/Vitest/Playwright dependency detected
+  - Container files detected
+agents: [infrastructure-expert, security-reviewer, services-expert]
+skills:
+  - frontend-build-dependencies-testing
+  - github-actions-automation
+  - nodejs-npm-vite-testing
+  - npm-audit
+  - owasp-dependency-check
+  - trivy-scanner
+  - typescript
+  - vue
+contracts: []
+depends_on:
+  - service: fieldrep-glue
+    via: http
+    contract: docs/api/field-reporting.yaml
+    verified: false
+    evidence: VITE_GLUE_URL used by src/composables/api/questionsService.ts
+  - service: postrep-glue
+    via: http
+    external: true
+    verified: false
+    evidence: VITE_POSTREP_GLUE_URL used by src/composables/api/textAnalysisService.ts

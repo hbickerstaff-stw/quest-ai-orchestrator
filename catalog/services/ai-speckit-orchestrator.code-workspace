@@ -1,0 +1,25 @@
+{
+    "folders": [
+        {
+            "path": "../.."
+        },
+        {
+            "path": "../../../eib/managed-overrides/fieldrep-glue"
+        },
+        {
+            "path": "../../../eib/managed-overrides/questions"
+        },
+        {
+            "path": "../../../eib/managed-overrides/survey-builder-glue-app"
+        },
+        {
+            "path": "../../../spa/field-reporting-responses-spa"
+        },
+        {
+            "path": "../../../spa/survey-builder-spa"
+        },
+        {
+            "path": "../../../spa/participation-spa"
+        }
+    ]
+}

@@ -1,0 +1,249 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // AGENTS.md makes the main agent an orchestrator by default.
+  "default_agent": "orchestration-expert",
+
+  // Start OpenCode from this repository's root. Relative skill paths resolve from the working directory.
+  "instructions": [".opencode/instructions/cross-repo-routing.md"],
+
+  "skills": ["./.agentic/skills", "./.github/skills"],
+
+  // Aliases match the service names in catalog/services/*.yaml.
+  "references": {
+    "questions": {
+      "path": "../eib/managed-overrides/questions",
+      "description": "PHP/Symfony backend that owns survey definitions and response data. Catalog: catalog/services/questions.yaml"
+    },
+    "survey-builder-glue-app": {
+      "path": "../eib/managed-overrides/survey-builder-glue-app",
+      "description": "Backend for the survey builder; stores builder surveys and publishes them to questions. Catalog: catalog/services/survey-builder-glue-app.yaml"
+    },
+    "fieldrep-glue": {
+      "path": "../eib/managed-overrides/fieldrep-glue",
+      "description": "Backend for field reporting; reads survey and response data from questions. Catalog: catalog/services/fieldrep-glue.yaml"
+    },
+    "survey-builder-spa": {
+      "path": "../spa/survey-builder-spa",
+      "description": "Vue UI for building surveys. Catalog: catalog/services/survey-builder-spa.yaml"
+    },
+    "field-reporting-responses-spa": {
+      "path": "../spa/field-reporting-responses-spa",
+      "description": "Vue UI for viewing and managing survey responses. Catalog: catalog/services/field-reporting-responses-spa.yaml"
+    },
+    "participation-spa": {
+      "path": "../spa/participation-spa",
+      "description": "Vue UI where respondents take surveys; also the survey-builder preview iframe. Catalog: catalog/services/participation-spa.yaml"
+    }
+  },
+
+  // Last matching rule wins. Agent rules are appended after these.
+  "permissions": [
+    // External directories: ask by default; allow only the six catalogued service repos and the OpenCode temp dir.
+    { "action": "external_directory", "resource": "*", "effect": "ask" },
+    { "action": "external_directory", "resource": "~/code/eib/managed-overrides/questions/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "~/code/eib/managed-overrides/survey-builder-glue-app/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "~/code/eib/managed-overrides/fieldrep-glue/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "~/code/spa/survey-builder-spa/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "~/code/spa/field-reporting-responses-spa/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "~/code/spa/participation-spa/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "/tmp/opencode/*", "effect": "allow" },
+
+    // Secret-bearing files.
+    { "action": "read", "resource": "*.pem", "effect": "deny" },
+    { "action": "read", "resource": "*.key", "effect": "deny" },
+    { "action": "read", "resource": "*/config/secrets/*", "effect": "deny" },
+    { "action": "read", "resource": "auth.json", "effect": "deny" },
+    { "action": "read", "resource": "*/auth.json", "effect": "deny" },
+
+    // Shell: ask by default, allow routine read-only inspection and the integrity gate.
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "git status *", "effect": "allow" },
+    { "action": "shell", "resource": "git diff *", "effect": "allow" },
+    { "action": "shell", "resource": "git diff *--output*", "effect": "deny" },
+    { "action": "shell", "resource": "git log *", "effect": "allow" },
+    { "action": "shell", "resource": "git show *", "effect": "allow" },
+    { "action": "shell", "resource": "git rev-parse *", "effect": "allow" },
+    { "action": "shell", "resource": "git merge-base *", "effect": "allow" },
+    { "action": "shell", "resource": "git branch --show-current", "effect": "allow" },
+    { "action": "shell", "resource": "ls *", "effect": "allow" },
+    { "action": "shell", "resource": "pwd", "effect": "allow" },
+    { "action": "shell", "resource": "python .agentic/bin/verify-definitions.py *", "effect": "allow" },
+    { "action": "shell", "resource": "python3 .agentic/bin/verify-definitions.py *", "effect": "allow" },
+
+    // Publishing: never from an agent. Deny rules cannot be overridden by saved approvals.
+    { "action": "shell", "resource": "git push *", "effect": "deny" },
+    { "action": "shell", "resource": "git * push *", "effect": "deny" },
+    { "action": "shell", "resource": "git remote *", "effect": "ask" },
+    { "action": "shell", "resource": "git config *", "effect": "ask" },
+    { "action": "shell", "resource": "gh *", "effect": "ask" },
+
+    // External systems (MCP).
+    { "action": "github_*", "resource": "*", "effect": "ask" },
+    { "action": "atlassian_*", "resource": "*", "effect": "ask" }
+  ],
+
+  // System prompts load the canonical agentic-init definitions, so there is one source of truth.
+  // Note: a non-empty system prompt replaces OpenCode's base prompt, and a missing file becomes an empty string.
+  "agents": {
+    "orchestration-expert": {
+      "mode": "all",
+      "description": "Decomposes multi-domain or cross-repo work, assigns SME subagents, and integrates results into a verified outcome.",
+      "system": "{file:.agentic/agents/orchestration-expert.md}"
+    },
+
+    // Reviewers are read-only: deny everything, then allow reading, searching, skills and read-only git.
+    "code-reviewer": {
+      "mode": "subagent",
+      "description": "Read-only review of changes for correctness, regressions, security, maintainability, performance, tests, docs impact and release risk.",
+      "system": "{file:.agentic/agents/code-reviewer.md}",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "read", "resource": "*.env", "effect": "ask" },
+        { "action": "read", "resource": "*.env.*", "effect": "ask" },
+        { "action": "read", "resource": "*.env.example", "effect": "allow" },
+        { "action": "read", "resource": "*.pem", "effect": "deny" },
+        { "action": "read", "resource": "*.key", "effect": "deny" },
+        { "action": "read", "resource": "*/config/secrets/*", "effect": "deny" },
+        { "action": "read", "resource": "auth.json", "effect": "deny" },
+        { "action": "read", "resource": "*/auth.json", "effect": "deny" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "skill", "resource": "*", "effect": "allow" },
+        { "action": "websearch", "resource": "*", "effect": "allow" },
+        { "action": "webfetch", "resource": "*", "effect": "ask" },
+        { "action": "external_directory", "resource": "~/code/eib/managed-overrides/questions/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/eib/managed-overrides/survey-builder-glue-app/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/eib/managed-overrides/fieldrep-glue/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/spa/survey-builder-spa/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/spa/field-reporting-responses-spa/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/spa/participation-spa/*", "effect": "allow" },
+        { "action": "shell", "resource": "git status *", "effect": "allow" },
+        { "action": "shell", "resource": "git diff *", "effect": "allow" },
+        { "action": "shell", "resource": "git diff *--output*", "effect": "deny" },
+        { "action": "shell", "resource": "git log *", "effect": "allow" },
+        { "action": "shell", "resource": "git show *", "effect": "allow" },
+        { "action": "shell", "resource": "git rev-parse *", "effect": "allow" },
+        { "action": "shell", "resource": "git merge-base *", "effect": "allow" }
+      ]
+    },
+    "security-reviewer": {
+      "mode": "subagent",
+      "description": "Read-only security review: OWASP risks, CVEs, dependency vulnerabilities, secrets, access control, insecure configuration. Runs open-source scanners where available.",
+      "system": "{file:.agentic/agents/security-reviewer.md}",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "read", "resource": "*.env", "effect": "ask" },
+        { "action": "read", "resource": "*.env.*", "effect": "ask" },
+        { "action": "read", "resource": "*.env.example", "effect": "allow" },
+        { "action": "read", "resource": "*.pem", "effect": "deny" },
+        { "action": "read", "resource": "*.key", "effect": "deny" },
+        { "action": "read", "resource": "*/config/secrets/*", "effect": "deny" },
+        { "action": "read", "resource": "auth.json", "effect": "deny" },
+        { "action": "read", "resource": "*/auth.json", "effect": "deny" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "skill", "resource": "*", "effect": "allow" },
+        { "action": "websearch", "resource": "*", "effect": "allow" },
+        { "action": "webfetch", "resource": "*", "effect": "ask" },
+        { "action": "external_directory", "resource": "~/code/eib/managed-overrides/questions/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/eib/managed-overrides/survey-builder-glue-app/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/eib/managed-overrides/fieldrep-glue/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/spa/survey-builder-spa/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/spa/field-reporting-responses-spa/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/spa/participation-spa/*", "effect": "allow" },
+        { "action": "shell", "resource": "git status *", "effect": "allow" },
+        { "action": "shell", "resource": "git diff *", "effect": "allow" },
+        { "action": "shell", "resource": "git diff *--output*", "effect": "deny" },
+        { "action": "shell", "resource": "git log *", "effect": "allow" },
+        { "action": "shell", "resource": "git show *", "effect": "allow" },
+        { "action": "shell", "resource": "git rev-parse *", "effect": "allow" },
+        { "action": "shell", "resource": "git merge-base *", "effect": "allow" },
+        // Scanners. None are installed under .agentic/ yet, so PATH-resolved scanners ask first.
+        { "action": "shell", "resource": "npm audit *", "effect": "allow" },
+        { "action": "shell", "resource": "npm audit fix*", "effect": "deny" },
+        { "action": "shell", "resource": "composer audit *", "effect": "ask" },
+        { "action": "shell", "resource": "osv-scanner *", "effect": "ask" },
+        { "action": "shell", "resource": "trivy *", "effect": "ask" },
+        { "action": "shell", "resource": "semgrep *", "effect": "ask" }
+      ]
+    },
+    "privacy-reviewer": {
+      "mode": "subagent",
+      "description": "Read-only privacy and data leakage review: personal data, logging exposure, retention, sharing, consent.",
+      "system": "{file:.agentic/agents/privacy-reviewer.md}",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "read", "resource": "*.env", "effect": "ask" },
+        { "action": "read", "resource": "*.env.*", "effect": "ask" },
+        { "action": "read", "resource": "*.env.example", "effect": "allow" },
+        { "action": "read", "resource": "*.pem", "effect": "deny" },
+        { "action": "read", "resource": "*.key", "effect": "deny" },
+        { "action": "read", "resource": "*/config/secrets/*", "effect": "deny" },
+        { "action": "read", "resource": "auth.json", "effect": "deny" },
+        { "action": "read", "resource": "*/auth.json", "effect": "deny" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "skill", "resource": "*", "effect": "allow" },
+        { "action": "websearch", "resource": "*", "effect": "allow" },
+        { "action": "webfetch", "resource": "*", "effect": "ask" },
+        { "action": "external_directory", "resource": "~/code/eib/managed-overrides/questions/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/eib/managed-overrides/survey-builder-glue-app/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/eib/managed-overrides/fieldrep-glue/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/spa/survey-builder-spa/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/spa/field-reporting-responses-spa/*", "effect": "allow" },
+        { "action": "external_directory", "resource": "~/code/spa/participation-spa/*", "effect": "allow" },
+        { "action": "shell", "resource": "git status *", "effect": "allow" },
+        { "action": "shell", "resource": "git diff *", "effect": "allow" },
+        { "action": "shell", "resource": "git diff *--output*", "effect": "deny" },
+        { "action": "shell", "resource": "git log *", "effect": "allow" },
+        { "action": "shell", "resource": "git show *", "effect": "allow" },
+        { "action": "shell", "resource": "semgrep *", "effect": "ask" }
+      ]
+    },
+
+    "documentation-expert": {
+      "mode": "subagent",
+      "description": "Checks every task for documentation impact and creates or updates docs when needed.",
+      "system": "{file:.agentic/agents/documentation-expert.md}"
+    },
+    "spec-writer": {
+      "mode": "subagent",
+      "description": "Turns product intent and feature requests into testable Spec Kit specifications.",
+      "system": "{file:.agentic/agents/spec-writer.md}"
+    },
+    "services-expert": {
+      "mode": "subagent",
+      "description": "Backend services, service boundaries, service patterns, auth, reliability, testing and operational behavior.",
+      "system": "{file:.agentic/agents/services-expert.md}"
+    },
+    "api-expert": {
+      "mode": "subagent",
+      "description": "HTTP API design, OpenAPI/Swagger, schemas, versioning, errors, compatibility and contract testing.",
+      "system": "{file:.agentic/agents/api-expert.md}"
+    },
+    "data-modelling-database-expert": {
+      "mode": "subagent",
+      "description": "Schemas, SQL, PostgreSQL, Redis, ORMs, migrations, data integrity and query performance.",
+      "system": "{file:.agentic/agents/data-modelling-database-expert.md}"
+    },
+    "infrastructure-expert": {
+      "mode": "subagent",
+      "description": "Cloud, Terraform, networking, deployment, CI/CD, observability and operational readiness.",
+      "system": "{file:.agentic/agents/infrastructure-expert.md}"
+    },
+    "dotnet-expert": {
+      "mode": "subagent",
+      "description": ".NET and C# service architecture, layering, dependency injection and project conventions.",
+      "system": "{file:.agentic/agents/dotnet-expert.md}"
+    },
+    "performance-expert": {
+      "mode": "subagent",
+      "description": "Measurement-led performance analysis and documentation without unmeasured claims.",
+      "system": "{file:.agentic/agents/performance-expert.md}"
+    }
+  }
+}

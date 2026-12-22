@@ -1,0 +1,68 @@
+skill_version: 0.2.0
+
+git:
+  base_branch: main
+
+documentation_skill:
+  name: documentation-update
+  # Resolved from documentation-intake.md; "documentation/" by convention, then "docs/".
+  output_paths: ["documentation/", "docs/"]
+
+tests:
+  patterns:
+    - "**/*.Tests/**/*.cs"
+    - "**/*Tests.cs"
+    - "**/tests/**/*.php"
+    - "**/*Test.php"
+    - "**/*.test.ts"
+    - "**/*.test.tsx"
+
+layers:
+  repository:
+    - "**/*Repository.cs"
+    - "**/Repositories/**"
+    - "**/Data/**"
+    - "**/Persistence/**"
+    - "**/*Repository.php"
+    - "**/Repository/**"
+  service:
+    - "**/*Service.cs"
+    - "**/Services/**"
+    - "**/*Service.php"
+
+migrations:
+  patterns:
+    - "**/Migrations/*.cs"
+    - "**/migrations/**/*.sql"
+
+schema_approval:
+  # Every table created in the change set needs the engineer's explicit approval (R-D6).
+  required_for_new_tables: true
+
+commit_scope:
+  max_files_per_commit: 24
+  exclude:
+    - "**/package-lock.json"
+    - "**/yarn.lock"
+    - "**/packages.lock.json"
+    - "**/composer.lock"
+    - "**/*ModelSnapshot.cs"
+    - "**/*.Designer.cs"
+    - "**/Generated/**"
+    - "**/__snapshots__/**"
+
+separation_of_concerns:
+  max_unrelated_repository_dependencies: 4
+
+hot_path:
+  # Hand-maintained list. Extend as further hot paths are identified.
+  # Not derived from any external system in this version.
+  services: [questions, sample-orchestration, postrep-ingest, postrep-dbm]
+
+interrogation:
+  max_follow_ups: 2
+  group_same_rule_findings_over: 5
+  default_mode: full
+
+labels:
+  review_attention: at-review-attention

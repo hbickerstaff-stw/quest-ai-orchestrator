@@ -1,0 +1,44 @@
+# Seeded by `agentic-init scope seed`. Fields marked verified: false are drafts; review and correct them.
+name: participation-spa
+description: Vue UI where respondents take surveys; also embedded in survey-builder-spa as the survey preview iframe. Hybrid SPA plus reusable library package
+kind: frontend
+repo: Stagwell-Marketing-Cloud/quest-questdiy-participation-spa
+owner: quest
+runtime: ""
+verified: false
+detected:
+  - GitHub Actions workflows detected
+  - Node package manifest detected
+  - Vue dependency detected
+  - Vite/Vitest/Playwright dependency detected
+  - Container files detected
+agents: [infrastructure-expert, security-reviewer, services-expert]
+skills:
+  - frontend-build-dependencies-testing
+  - github-actions-automation
+  - nodejs-npm-vite-testing
+  - npm-audit
+  - owasp-dependency-check
+  - trivy-scanner
+  - typescript
+  - vue
+contracts: []
+depends_on:
+  - service: questions
+    via: http
+    contract: docs/api/participation.yaml
+    verified: false
+    evidence: VITE_QUESTIONS_URL in src/services/questionsService.ts:18; calls api/participation/v1/enter and api/participation/v1/do
+  - service: survey-builder-glue-app
+    via: http
+    verified: false
+    evidence: VITE_SURVEY_BUILDER_GLUE_URL in src/services/translationsService.ts:24; translations feature, disabled when the URL is empty
+  - service: survey-builder-spa
+    via: postMessage
+    verified: false
+    evidence: src/utilities/sb-bridge.ts posts Ready and comments-panel events to the survey-builder origin (VITE_SURVEY_BUILDER_URL) when running in the preview iframe
+  - service: main-app
+    via: unknown
+    external: true
+    verified: false
+    evidence: VITE_MAIN_URL in functions/runtime-config.ts:10

@@ -1,0 +1,14 @@
+# Services that commonly change together for Survey DIY features. A default, not a rule:
+# a feature lists only the members it actually touches in specs/<feature>/scope.yaml.
+name: survey-diy
+description: Survey builder and field reporting for Quest DIY
+services:
+  - questions
+  - survey-builder-glue-app
+  - survey-builder-spa
+  - fieldrep-glue
+  - field-reporting-responses-spa
+  - participation-spa
+agents: []
+skills: []
+notes: Builder side is survey-builder-spa -> survey-builder-glue-app -> questions. Reporting side is field-reporting-responses-spa -> fieldrep-glue -> questions. Participation side is participation-spa -> questions (participation API), with translations from survey-builder-glue-app; survey-builder-spa embeds participation-spa as its preview iframe.
