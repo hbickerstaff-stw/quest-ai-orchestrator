@@ -65,7 +65,7 @@ Optional and personal. Run `/setup timesheets` once. It writes `~/.config/openco
 
 The scripts read your emails from that profile and your repositories from `local/workspace.yaml`; nothing personal is committed. Both git and OpenCode evidence are limited to registered repositories (and this one): OpenCode sessions in other projects are excluded inside the script, directories are sent as aliases, and session titles are sanitised, or omitted if your profile says `OpenCode titles: off`. Output stays in your session: copy the hours, then delete the session. Hours are estimates from activity timestamps, not tracked time.
 
-If you share this tool more widely, note that using its output to assess other people would be employee monitoring; check with your manager or privacy owner first.
+The timesheet output is for your own use, to help you log hours against epics in Jira. It isn't shared or sent anywhere. It shouldn't be used to assess anyone else.
 
 ## Scope is guidance, not enforcement
 

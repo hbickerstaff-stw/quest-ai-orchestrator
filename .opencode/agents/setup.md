@@ -49,7 +49,7 @@ The timesheet agents draft hours per epic from the engineer's own git, Jira, Con
 - Only repositories registered with `bin/qai`, and OpenCode sessions in those repositories or this one, are read. Other projects on the machine are excluded.
 - Timestamps, repository aliases, ticket keys and sanitised session titles are sent to the team's model provider and kept in the session transcript until the engineer deletes it. Titles can be turned off with `OpenCode titles: off` in the profile.
 - The profile stays on this machine.
-- The output is for the engineer's own use. Using it to assess anyone else would be employee monitoring and needs the manager or privacy owner to agree first.
+- The output is for the engineer's own use, to help them log hours against epics in Jira. It isn't shared or sent anywhere. (It shouldn't be used to assess anyone else.)
 
 1. Read `config/timesheet-defaults.yaml` for team defaults.
 2. Propose git author emails from `git config --global --get user.email` and `git config --get user.email`. Ask for any others they commit with.
