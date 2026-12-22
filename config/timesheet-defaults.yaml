@@ -1,0 +1,21 @@
+# Team-wide timesheet conventions. Committed defaults; each engineer can override them in
+# ~/.config/opencode/activity/profile.md (written by /setup timesheets).
+timezone: Europe/London
+jira_project: DIY
+admin:
+  epic: DIY-7696
+  summary: Administrative activities and PTOs
+  hours_per_weekday: 1.0
+security:
+  epic: DIY-10473
+  summary: Security activities
+  remap_epics: [DIY-10644]
+  keywords: [vulnerability, CVE, Aikido, composer audit, npm audit, security upgrade]
+fallback:
+  epic: DIY-7652
+  summary: Post-launch/Maintenance activities
+estimation:
+  gap_minutes: 45
+  lead_in_minutes: 15
+  minimum_minutes: 15
+  rounding_hours: 0.25
